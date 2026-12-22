@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,9 +44,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,27 +73,77 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import com.example.R
+import com.example.translate.OnDeviceTranslator
+import com.example.translate.TranslationLanguageCatalog
+import com.example.translate.TranslationPanel
+import com.example.translate.TranslationPreferences
+import com.example.translate.TranslationUiState
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.TangkapAreaTheme
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * Activity bergaya dialog untuk menampilkan hasil OCR dengan font monospace,
- * dukungan gulir horizontal dan vertikal, seleksi teks sebagian, serta tombol Salin semua & Tutup.
+ * dukungan gulir horizontal dan vertikal, seleksi teks sebagian, panel terjemahan
+ * offline terpisah, serta tombol Salin asli, Salin terjemahan, & Tutup.
  */
 class OcrResultActivity : ComponentActivity() {
 
     private var currentResult by mutableStateOf<OcrResult>(OcrResult.Empty)
+    private var showTranslationPanel by mutableStateOf(false)
+    private var translationState by mutableStateOf<TranslationUiState>(TranslationUiState.Idle)
+    private var sourceLanguageCode by mutableStateOf(TranslationLanguageCatalog.AUTO_DETECT_CODE)
+    private var targetLanguageCode by mutableStateOf("id")
+
+    private lateinit var preferences: TranslationPreferences
+    private val translator by lazy { OnDeviceTranslator() }
+    private var translationJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        preferences = TranslationPreferences(this)
+        sourceLanguageCode = preferences.getSourceLanguage()
+        targetLanguageCode = preferences.getTargetLanguage()
         currentResult = resolveResult(intent)
 
         setContent {
             TangkapAreaTheme {
                 OcrResultDialogContent(
                     result = currentResult,
+                    showTranslationPanel = showTranslationPanel,
+                    translationState = translationState,
+                    sourceCode = sourceLanguageCode,
+                    targetCode = targetLanguageCode,
+                    onTranslateClick = {
+                        showTranslationPanel = true
+                        startTranslation()
+                    },
+                    onSourceSelected = { newCode ->
+                        sourceLanguageCode = newCode
+                        preferences.setSourceLanguage(newCode)
+                        if (showTranslationPanel) startTranslation()
+                    },
+                    onTargetSelected = { newCode ->
+                        targetLanguageCode = newCode
+                        preferences.setTargetLanguage(newCode)
+                        if (showTranslationPanel) startTranslation()
+                    },
+                    onSwapLanguages = {
+                        if (sourceLanguageCode != TranslationLanguageCatalog.AUTO_DETECT_CODE) {
+                            val oldSource = sourceLanguageCode
+                            sourceLanguageCode = targetLanguageCode
+                            targetLanguageCode = oldSource
+                            preferences.setSourceLanguage(sourceLanguageCode)
+                            preferences.setTargetLanguage(targetLanguageCode)
+                            if (showTranslationPanel) startTranslation()
+                        }
+                    },
+                    onRetryTranslate = { startTranslation() },
                     onClose = { finish() },
                 )
             }
@@ -98,7 +153,32 @@ class OcrResultActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        translationJob?.cancel()
+        showTranslationPanel = false
+        translationState = TranslationUiState.Idle
         currentResult = resolveResult(intent)
+    }
+
+    override fun onDestroy() {
+        translationJob?.cancel()
+        translator.close()
+        super.onDestroy()
+    }
+
+    private fun startTranslation() {
+        val text = (currentResult as? OcrResult.Success)?.text ?: return
+        translationJob?.cancel()
+        translationJob = lifecycleScope.launch {
+            val outcome = translator.translate(
+                text = text,
+                sourceSelectionCode = sourceLanguageCode,
+                targetCode = targetLanguageCode,
+                onStateChanged = { progressState ->
+                    translationState = progressState
+                },
+            )
+            translationState = outcome
+        }
     }
 
     private fun resolveResult(intent: Intent?): OcrResult {
@@ -139,13 +219,25 @@ class OcrResultActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OcrResultDialogContent(
     result: OcrResult,
+    showTranslationPanel: Boolean,
+    translationState: TranslationUiState,
+    sourceCode: String,
+    targetCode: String,
+    onTranslateClick: () -> Unit,
+    onSourceSelected: (String) -> Unit,
+    onTargetSelected: (String) -> Unit,
+    onSwapLanguages: () -> Unit,
+    onRetryTranslate: () -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val hasText = result is OcrResult.Success && result.text.isNotEmpty()
+    val translatedText = (translationState as? TranslationUiState.Success)?.translatedText
+    val hasTranslation = !translatedText.isNullOrEmpty()
 
     BoxWithConstraints(
         modifier = Modifier
@@ -157,16 +249,22 @@ private fun OcrResultDialogContent(
                 onClick = onClose,
             )
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .padding(horizontal = 16.dp, vertical = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
-        val maxDialogHeight = (maxHeight * 0.82f).coerceAtLeast(280.dp)
-        val maxTextAreaHeight = (maxDialogHeight - 170.dp).coerceAtLeast(120.dp)
+        val maxDialogHeight = (maxHeight * 0.88f).coerceAtLeast(300.dp)
+        val bodyAvailableHeight = (maxDialogHeight - 160.dp).coerceAtLeast(160.dp)
+        val originalMaxHeight = if (showTranslationPanel) {
+            (bodyAvailableHeight * 0.42f).coerceAtLeast(96.dp)
+        } else {
+            (bodyAvailableHeight - 58.dp).coerceAtLeast(120.dp)
+        }
+        val translationMaxHeight = (bodyAvailableHeight * 0.42f).coerceAtLeast(96.dp)
 
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
+                .widthIn(max = 580.dp)
                 .heightIn(max = maxDialogHeight)
                 .clip(RoundedCornerShape(24.dp))
                 .border(
@@ -189,7 +287,7 @@ private fun OcrResultDialogContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 12.dp),
+                        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -241,38 +339,101 @@ private fun OcrResultDialogContent(
                         val verticalScroll = rememberScrollState()
                         val horizontalScroll = rememberScrollState()
 
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 120.dp, max = maxTextAreaHeight)
-                                .padding(horizontal = 16.dp, vertical = 14.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    shape = RoundedCornerShape(16.dp),
-                                ),
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            SelectionContainer {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .verticalScroll(verticalScroll)
-                                        .horizontalScroll(horizontalScroll)
-                                        .padding(16.dp),
+                            // Header kecil untuk teks asli + tombol Terjemahkan
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ocr_section_original),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                FilledTonalButton(
+                                    onClick = onTranslateClick,
+                                    modifier = Modifier.testTag("ocr_translate_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Translate,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = result.text,
-                                        style = TextStyle(
-                                            fontFamily = JetBrainsMono,
-                                            fontWeight = FontWeight.Normal,
-                                            fontSize = 13.5.sp,
-                                            lineHeight = 20.sp,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        softWrap = false,
-                                        modifier = Modifier.testTag("ocr_result_text"),
+                                        text = stringResource(R.string.ocr_action_translate),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+
+                            // Kotak teks asli (independen scroll & seleksi sebagian)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 96.dp, max = originalMaxHeight)
+                                    .padding(horizontal = 16.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                                    .border(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(16.dp),
+                                    ),
+                            ) {
+                                SelectionContainer {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(verticalScroll)
+                                            .horizontalScroll(horizontalScroll)
+                                            .padding(14.dp),
+                                    ) {
+                                        Text(
+                                            text = result.text,
+                                            style = TextStyle(
+                                                fontFamily = JetBrainsMono,
+                                                fontWeight = FontWeight.Normal,
+                                                fontSize = 13.5.sp,
+                                                lineHeight = 20.sp,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            softWrap = false,
+                                            modifier = Modifier.testTag("ocr_result_text"),
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Panel terjemahan terpisah di bawah teks asli
+                            AnimatedVisibility(visible = showTranslationPanel) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                    )
+                                    TranslationPanel(
+                                        sourceCode = sourceCode,
+                                        targetCode = targetCode,
+                                        state = translationState,
+                                        maxTextHeight = translationMaxHeight,
+                                        onSourceSelected = onSourceSelected,
+                                        onTargetSelected = onTargetSelected,
+                                        onSwapLanguages = onSwapLanguages,
+                                        onRetry = onRetryTranslate,
                                     )
                                 }
                             }
@@ -300,19 +461,19 @@ private fun OcrResultDialogContent(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Footer tombol Tutup & Salin semua
-                Row(
+                // Footer tombol Tutup, Salin asli, dan Salin terjemahan
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
                         onClick = onClose,
                         modifier = Modifier.testTag("ocr_close_button"),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.ocr_action_close),
@@ -320,25 +481,58 @@ private fun OcrResultDialogContent(
                         )
                     }
 
-                    Button(
+                    OutlinedButton(
                         onClick = {
                             if (result is OcrResult.Success) {
-                                copyTextToClipboard(context, result.text)
+                                copyTextToClipboard(
+                                    context = context,
+                                    label = context.getString(R.string.ocr_section_original),
+                                    text = result.text,
+                                    toastRes = R.string.ocr_copied_original_toast,
+                                )
                             }
                         },
                         enabled = hasText,
-                        modifier = Modifier.testTag("ocr_copy_all_button"),
+                        modifier = Modifier.testTag("ocr_copy_original_button"),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.ocr_action_copy_all),
+                            text = stringResource(R.string.ocr_action_copy_original),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            if (!translatedText.isNullOrEmpty()) {
+                                copyTextToClipboard(
+                                    context = context,
+                                    label = context.getString(R.string.ocr_section_translation),
+                                    text = translatedText,
+                                    toastRes = R.string.ocr_copied_translation_toast,
+                                )
+                            }
+                        },
+                        enabled = hasTranslation,
+                        modifier = Modifier.testTag("ocr_copy_translation_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.ocr_action_copy_translation),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -393,13 +587,18 @@ private fun OcrStatusMessage(
     }
 }
 
-private fun copyTextToClipboard(context: Context, text: String) {
+private fun copyTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+    toastRes: Int,
+) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    val clip = ClipData.newPlainText(context.getString(R.string.ocr_dialog_title), text)
+    val clip = ClipData.newPlainText(label, text)
     clipboard.setPrimaryClip(clip)
     Toast.makeText(
         context,
-        context.getString(R.string.ocr_copied_toast),
+        context.getString(toastRes),
         Toast.LENGTH_SHORT,
     ).show()
 }

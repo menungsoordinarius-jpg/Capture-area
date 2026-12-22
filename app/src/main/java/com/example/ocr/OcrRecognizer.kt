@@ -5,6 +5,8 @@ import android.graphics.Rect
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -29,8 +31,12 @@ object OcrRecognizer {
     private const val MAX_UPSCALED_DIMENSION = 3200
     private const val MAX_UPSCALED_PIXELS = 6_000_000L
 
-    private val recognizer by lazy {
+    private val latinRecognizer by lazy {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
+
+    private val chineseRecognizer by lazy {
+        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
 
     suspend fun recognizeFromCrop(
@@ -68,9 +74,15 @@ object OcrRecognizer {
             }
 
             val inputImage = InputImage.fromBitmap(ocrInputBitmap, 0)
-            val visionText = awaitTextRecognition(inputImage)
+            // Pakai model Chinese jika hasil mengandung huruf Han; selain itu pakai model Latin
+            val chineseResult = awaitTextRecognition(chineseRecognizer, inputImage)
+            val chosenVisionText = if (OcrTextLayoutBuilder.containsHan(chineseResult.text)) {
+                chineseResult
+            } else {
+                awaitTextRecognition(latinRecognizer, inputImage)
+            }
 
-            val words = extractWordBoxes(visionText)
+            val words = extractWordBoxes(chosenVisionText)
             val reconstructed = OcrTextLayoutBuilder.reconstruct(words)
 
             if (reconstructed.isBlank()) {
@@ -138,7 +150,10 @@ object OcrRecognizer {
         return words
     }
 
-    private suspend fun awaitTextRecognition(image: InputImage): Text =
+    private suspend fun awaitTextRecognition(
+        recognizer: TextRecognizer,
+        image: InputImage,
+    ): Text =
         suspendCancellableCoroutine { continuation ->
             recognizer.process(image)
                 .addOnSuccessListener { result ->

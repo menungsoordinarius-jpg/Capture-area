@@ -28,8 +28,34 @@ object OcrTextLayoutBuilder {
     private const val MAX_INNER_SPACES = 40
     private const val MAX_BLANK_LINES = 5
     private const val NORMAL_WORD_GAP_MULTIPLIER = 1.35f
+    private const val HAN_NO_SPACE_GAP_MULTIPLIER = 1.8f
     private const val BLANK_LINE_TRIGGER_MULTIPLIER = 0.85f
     private const val BLANK_LINE_UNIT_MULTIPLIER = 1.25f
+
+    fun isHanCodePoint(codePoint: Int): Boolean {
+        return Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN
+    }
+
+    fun containsHan(text: String): Boolean {
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            if (isHanCodePoint(cp)) return true
+            i += Character.charCount(cp)
+        }
+        return false
+    }
+
+    fun displayWidthUnits(text: String): Int {
+        var units = 0
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            units += if (isHanCodePoint(cp)) 2 else 1
+            i += Character.charCount(cp)
+        }
+        return units
+    }
 
     private class TextRow(firstWord: OcrWordBox) {
         val words: MutableList<OcrWordBox> = mutableListOf(firstWord)
@@ -97,10 +123,11 @@ object OcrTextLayoutBuilder {
                 if (wordIndex > 0) {
                     val prevWord = row.words[wordIndex - 1]
                     val gapPx = word.left - prevWord.right
-                    val gapSpaces = if (gapPx <= estimatedCharWidth * NORMAL_WORD_GAP_MULTIPLIER) {
-                        1
-                    } else {
-                        (gapPx / estimatedCharWidth)
+                    val adjacentHan = prevWord.text.lastCodePointIsHan() && word.text.firstCodePointIsHan()
+                    val gapSpaces = when {
+                        adjacentHan && gapPx <= estimatedCharWidth * HAN_NO_SPACE_GAP_MULTIPLIER -> 0
+                        gapPx <= estimatedCharWidth * NORMAL_WORD_GAP_MULTIPLIER -> 1
+                        else -> (gapPx / estimatedCharWidth)
                             .roundToInt()
                             .coerceIn(2, MAX_INNER_SPACES)
                     }
@@ -150,12 +177,12 @@ object OcrTextLayoutBuilder {
     }
 
     private fun estimateCharWidth(words: List<OcrWordBox>, medianHeight: Float): Float {
-        // Prioritaskan kata dengan minimal 2 karakter agar rasio lebar karakter lebih stabil
+        // Huruf Han dihitung selebar 2 karakter agar rasio spasi konsisten dengan Latin/monospace
         val perCharWidths = mutableListOf<Float>()
         for (word in words) {
-            val len = word.text.length
-            if (len >= 2) {
-                val charW = word.width.toFloat() / len.toFloat()
+            val widthUnits = displayWidthUnits(word.text)
+            if (widthUnits >= 2) {
+                val charW = word.width.toFloat() / widthUnits.toFloat()
                 // Saring outlier ekstrem (mis. karakter sangat tipis atau sangat melebar)
                 if (charW in (medianHeight * 0.22f)..(medianHeight * 1.15f)) {
                     perCharWidths.add(charW)
@@ -180,5 +207,15 @@ object OcrTextLayoutBuilder {
         } else {
             sorted[mid]
         }
+    }
+
+    private fun String.lastCodePointIsHan(): Boolean {
+        if (isEmpty()) return false
+        return isHanCodePoint(codePointBefore(length))
+    }
+
+    private fun String.firstCodePointIsHan(): Boolean {
+        if (isEmpty()) return false
+        return isHanCodePoint(codePointAt(0))
     }
 }

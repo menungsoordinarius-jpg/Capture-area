@@ -73,4 +73,27 @@
     <string name="ocr_error_title">OCR Gagal</string>
     <string name="ocr_error_message">Gagal membaca teks dari gambar. Silakan coba lagi.</string>
     <string name="cd_ocr_close">Tutup dialog hasil teks</string>
+
+    <!-- Terjemahan -->
+    <string name="ocr_section_original">TEKS ASLI</string>
+    <string name="ocr_section_translation">TERJEMAHAN</string>
+    <string name="ocr_action_translate">Terjemahkan</string>
+    <string name="ocr_action_copy_original">Salin asli</string>
+    <string name="ocr_action_copy_translation">Salin terjemahan</string>
+    <string name="ocr_copied_original_toast">Teks asli disalin ke papan klip</string>
+    <string name="ocr_copied_translation_toast">Hasil terjemahan disalin ke papan klip</string>
+    <string name="translate_lang_auto">Deteksi otomatis</string>
+    <string name="translate_source_label">Dari</string>
+    <string name="translate_target_label">Ke</string>
+    <string name="translate_detected_badge">Terdeteksi: %1$s</string>
+    <string name="translate_same_language_note">Bahasa sumber sama dengan tujuan — menampilkan teks asli.</string>
+    <string name="translate_status_detecting">Mendeteksi bahasa…</string>
+    <string name="translate_status_downloading">Mengunduh model bahasa (%1$s)…</string>
+    <string name="translate_status_translating">Menerjemahkan secara offline…</string>
+    <string name="translate_error_detect_failed">Bahasa sumber tidak dapat dideteksi. Silakan pilih bahasa sumber secara manual.</string>
+    <string name="translate_error_unsupported">Bahasa \"%1$s\" belum didukung oleh model terjemahan offline. Pilih bahasa sumber secara manual.</string>
+    <string name="translate_error_download_failed">Gagal mengunduh model bahasa. Periksa koneksi internet lalu coba lagi.</string>
+    <string name="translate_error_failed">Terjemahan gagal diproses. Silakan coba lagi.</string>
+    <string name="translate_retry">Coba lagi</string>
+    <string name="cd_swap_languages">Tukar bahasa sumber dan tujuan</string>
 </resources>

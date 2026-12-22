@@ -1,6 +1,8 @@
 package com.example.ocr
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OcrTextLayoutBuilderTest {
@@ -35,6 +37,30 @@ class OcrTextLayoutBuilderTest {
         assertEquals("", lines[1])
         assertEquals("Nama      100", lines[0])
         assertEquals("Total", lines[2])
+    }
+
+    @Test
+    fun joinsAdjacentHanWithoutSpaceAndCountsDoubleWidth() {
+        assertTrue(OcrTextLayoutBuilder.containsHan("你好"))
+        assertFalse(OcrTextLayoutBuilder.containsHan("Hello"))
+        assertEquals(4, OcrTextLayoutBuilder.displayWidthUnits("你好"))
+        assertEquals(6, OcrTextLayoutBuilder.displayWidthUnits("你a好b"))
+
+        // Dua kata Han berdekatan (tiap huruf lebar 40px, tinggi 40px -> half-width 20px)
+        val words = listOf(
+            OcrWordBox("你好", left = 0, top = 0, right = 80, bottom = 40),
+            OcrWordBox("世界", left = 84, top = 0, right = 164, bottom = 40),
+        )
+        assertEquals("你好世界", OcrTextLayoutBuilder.reconstruct(words))
+    }
+
+    @Test
+    fun preservesWideColumnGapBetweenHanWords() {
+        val words = listOf(
+            OcrWordBox("姓名", left = 0, top = 0, right = 80, bottom = 40),
+            OcrWordBox("张三", left = 180, top = 0, right = 260, bottom = 40),
+        )
+        assertEquals("姓名     张三", OcrTextLayoutBuilder.reconstruct(words))
     }
 
     @Test
