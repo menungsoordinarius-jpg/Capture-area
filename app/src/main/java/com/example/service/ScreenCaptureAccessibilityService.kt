@@ -9,6 +9,8 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 import com.example.R
+import com.example.ocr.OcrRecognizer
+import com.example.ocr.OcrResultActivity
 import com.example.overlay.OverlayController
 import com.example.storage.ImageCropStorage
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +46,7 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         overlayController = OverlayController(
             service = this,
             onSaveRequested = ::handleSaveCrop,
+            onExtractTextRequested = ::handleExtractText,
             onOverlayClosed = ::handleOverlayClosed,
         )
         CaptureSessionBridge.attachService(this)
@@ -179,6 +182,22 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
                 showToast(getString(R.string.toast_save_failed))
                 onComplete(false)
             }
+        }
+    }
+
+    private fun handleExtractText(
+        fullBitmap: Bitmap,
+        cropRect: Rect,
+        onComplete: () -> Unit,
+    ) {
+        serviceScope.launch {
+            val result = OcrRecognizer.recognizeFromCrop(
+                sourceBitmap = fullBitmap,
+                cropRect = cropRect,
+            )
+            onComplete()
+            val intent = OcrResultActivity.createIntent(applicationContext, result)
+            runCatching { startActivity(intent) }
         }
     }
 

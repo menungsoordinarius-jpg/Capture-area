@@ -23,6 +23,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Dialog hasil OCR bergaya floating card -->
+        <activity
+            android:name=".ocr.OcrResultActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/Theme.TangkapArea.Dialog" />
+
         <!-- Layanan Aksesibilitas untuk menutup panel notifikasi, mengambil screenshot, dan menampilkan overlay -->
         <service
             android:name=".service.ScreenCaptureAccessibilityService"

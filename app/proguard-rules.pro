@@ -19,3 +19,13 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Google ML Kit Text Recognition (bundled offline model)
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}
+-keepclasseswithmembernames class * {
+    native <methods>;
+}

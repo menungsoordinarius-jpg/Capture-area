@@ -59,4 +59,18 @@
     <string name="cd_hero_illustration">Ilustrasi kotak seleksi layar bergaya Lens</string>
     <string name="cd_status_icon">Ikon status layanan aksesibilitas</string>
     <string name="cd_capture_overlay">Lapisan seleksi area tangkapan layar</string>
+
+    <!-- OCR -->
+    <string name="overlay_action_ocr">Ambil Teks</string>
+    <string name="overlay_processing_ocr">Membaca…</string>
+    <string name="ocr_dialog_title">Hasil Teks</string>
+    <string name="ocr_dialog_badge">OCR OFFLINE</string>
+    <string name="ocr_action_copy_all">Salin semua</string>
+    <string name="ocr_action_close">Tutup</string>
+    <string name="ocr_copied_toast">Semua teks disalin ke papan klip</string>
+    <string name="ocr_empty_title">Tidak Ada Teks</string>
+    <string name="ocr_empty_message">Tidak ada teks yang terdeteksi pada area yang dipilih.</string>
+    <string name="ocr_error_title">OCR Gagal</string>
+    <string name="ocr_error_message">Gagal membaca teks dari gambar. Silakan coba lagi.</string>
+    <string name="cd_ocr_close">Tutup dialog hasil teks</string>
 </resources>

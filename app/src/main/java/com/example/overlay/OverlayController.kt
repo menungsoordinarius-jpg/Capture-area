@@ -15,6 +15,7 @@ import android.view.WindowManager
 class OverlayController(
     private val service: AccessibilityService,
     private val onSaveRequested: (fullBitmap: Bitmap, cropRect: Rect, onComplete: (Boolean) -> Unit) -> Unit,
+    private val onExtractTextRequested: (fullBitmap: Bitmap, cropRect: Rect, onComplete: () -> Unit) -> Unit,
     private val onOverlayClosed: () -> Unit,
 ) {
 
@@ -43,6 +44,18 @@ class OverlayController(
                 }
                 onSaveRequested(bmp, cropRect) { success ->
                     finishSaving(success)
+                    dismissWithAnimation()
+                }
+            },
+            onExtractText = { cropRect, finishProcessing ->
+                val bmp = currentBitmap
+                if (bmp == null || bmp.isRecycled) {
+                    finishProcessing()
+                    dismissWithAnimation()
+                    return@LensSelectionOverlayView
+                }
+                onExtractTextRequested(bmp, cropRect) {
+                    finishProcessing()
                     dismissWithAnimation()
                 }
             },

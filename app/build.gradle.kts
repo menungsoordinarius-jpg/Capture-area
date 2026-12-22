@@ -20,6 +20,15 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val abiFiltersProp = providers.gradleProperty("abiFilters").orNull
+    if (!abiFiltersProp.isNullOrBlank()) {
+      ndk {
+        abiFilters.addAll(
+          abiFiltersProp.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+        )
+      }
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -130,6 +139,7 @@ dependencies {
   // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
+  implementation(libs.mlkit.text.recognition)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
