@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tangkap Area</string>
+    <string name="qs_tile_label">Tangkap Area</string>
+    <string name="qs_tile_subtitle_ready">Siap menangkap</string>
+    <string name="qs_tile_subtitle_inactive">Aktifkan layanan</string>
+    <string name="accessibility_service_label">Tangkap Area</string>
+    <string name="accessibility_service_description">Menangkap layar sekali saat Anda menekan tile Pengaturan Cepat agar Anda dapat memilih dan menyimpan area tertentu sebagai PNG. Aplikasi tidak membaca teks di layar secara terus-menerus dan tidak menyimpan tangkapan layar penuh.</string>
+
+    <!-- Beranda -->
+    <string name="hero_badge">UTILITAS LAYAR PRESISI</string>
+    <string name="hero_title">Tangkap Area</string>
+    <string name="hero_subtitle">Pilih sebagian layar dengan kotak bergaya Lens dan simpan langsung pada resolusi piksel asli.</string>
+
+    <string name="status_section_title">Status Layanan</string>
+    <string name="status_active_title">Layanan Aktif</string>
+    <string name="status_active_desc">Izin aksesibilitas &amp; tangkap layar sudah siap. Tekan tile Tangkap Area dari Pengaturan Cepat kapan saja.</string>
+    <string name="status_inactive_title">Layanan Belum Aktif</string>
+    <string name="status_inactive_desc">Aktifkan layanan Tangkap Area di Pengaturan Aksesibilitas agar tile dapat menutup panel notifikasi dan menangkap layar.</string>
+    <string name="btn_open_accessibility">Buka Pengaturan Aksesibilitas</string>
+    <string name="btn_manage_accessibility">Kelola di Aksesibilitas</string>
+    <string name="btn_capture_now">Tangkap Layar Sekarang</string>
+
+    <!-- Panduan Tile -->
+    <string name="guide_section_title">Cara Menambahkan Tile</string>
+    <string name="btn_add_tile_direct">Tambahkan Tile ke Panel</string>
+    <string name="tile_added_msg">Tile Tangkap Area berhasil ditambahkan ke Pengaturan Cepat.</string>
+    <string name="tile_already_added_msg">Tile Tangkap Area sudah ada di Pengaturan Cepat Anda.</string>
+    <string name="tile_add_dismissed_msg">Penambahan tile dibatalkan.</string>
+    <string name="guide_step_1_title">Tarik Panel Pengaturan Cepat</string>
+    <string name="guide_step_1_desc">Usap layar dari bagian atas ke bawah dua kali hingga semua tombol cepat terlihat.</string>
+    <string name="guide_step_2_title">Buka Mode Edit Tile</string>
+    <string name="guide_step_2_desc">Ketuk ikon pensil (Edit) di bagian bawah atau sudut kanan atas panel.</string>
+    <string name="guide_step_3_title">Tambahkan \"Tangkap Area\"</string>
+    <string name="guide_step_3_desc">Cari tile Tangkap Area lalu tarik ke area tile aktif agar mudah dijangkau.</string>
+    <string name="guide_step_4_title">Pilih Area &amp; Simpan PNG</string>
+    <string name="guide_step_4_desc">Ketuk tile, tunggu sejenak hingga layar membeku, geser untuk membuat kotak, lalu pilih Simpan.</string>
+
+    <!-- Fitur & Privasi -->
+    <string name="quality_section_title">Kualitas &amp; Privasi</string>
+    <string name="feature_lossless_title">Crop Resolusi Asli (PNG)</string>
+    <string name="feature_lossless_desc">Bitmap disalin langsung dari HardwareBuffer ke ARGB_8888 tanpa scaling, lalu hanya area terpilih disimpan ke Pictures/TangkapArea.</string>
+    <string name="feature_memory_title">Hemat Memori &amp; Lokal</string>
+    <string name="feature_memory_desc">Gambar layar penuh tidak pernah disimpan ke penyimpanan dan langsung dibebaskan dari memori setelah selesai.</string>
+    <string name="feature_modular_title">Siap untuk OCR &amp; Terjemahan</string>
+    <string name="feature_modular_desc">Arsitektur tile, layanan aksesibilitas, overlay seleksi, dan penyimpanan dipisah rapi untuk pengembangan lanjutan.</string>
+
+    <!-- Overlay & Toast -->
+    <string name="overlay_hint_drag">Geser satu jari untuk memilih area</string>
+    <string name="overlay_action_save">Simpan</string>
+    <string name="overlay_action_cancel">Batal</string>
+    <string name="overlay_saving">Menyimpan…</string>
+    <string name="toast_save_success">Tangkapan disimpan ke Pictures/TangkapArea (%1$d × %2$d)</string>
+    <string name="toast_save_failed">Gagal menyimpan tangkapan layar.</string>
+    <string name="toast_capture_failed">Gagal menangkap layar. Pastikan tidak ada layar terlindungi (DRM) dan coba lagi.</string>
+    <string name="toast_service_inactive">Aktifkan layanan aksesibilitas Tangkap Area terlebih dahulu.</string>
+    <string name="toast_selection_too_small">Area seleksi terlalu kecil. Geser untuk memperbesar kotak.</string>
+    <string name="toast_capture_busy">Tangkapan layar sedang berlangsung…</string>
+    <string name="cd_hero_illustration">Ilustrasi kotak seleksi layar bergaya Lens</string>
+    <string name="cd_status_icon">Ikon status layanan aksesibilitas</string>
+    <string name="cd_capture_overlay">Lapisan seleksi area tangkapan layar</string>
+</resources>

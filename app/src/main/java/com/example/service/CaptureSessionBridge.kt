@@ -1,0 +1,80 @@
+package com.example.service
+
+import android.content.ComponentName
+import android.content.Context
+import android.provider.Settings
+import android.text.TextUtils
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.lang.ref.WeakReference
+
+/**
+ * Jembatan ringan antara TileService, MainActivity, dan ScreenCaptureAccessibilityService.
+ * Menggunakan WeakReference agar tidak menyebabkan memory leak saat layanan dihentikan sistem.
+ */
+object CaptureSessionBridge {
+
+    private var serviceRef: WeakReference<ScreenCaptureAccessibilityService>? = null
+
+    private val _isServiceConnected = MutableStateFlow(false)
+    val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()
+
+    private val _isCaptureActive = MutableStateFlow(false)
+    val isCaptureActive: StateFlow<Boolean> = _isCaptureActive.asStateFlow()
+
+    fun attachService(service: ScreenCaptureAccessibilityService) {
+        serviceRef = WeakReference(service)
+        _isServiceConnected.value = true
+    }
+
+    fun detachService(service: ScreenCaptureAccessibilityService) {
+        if (serviceRef?.get() === service) {
+            serviceRef = null
+            _isServiceConnected.value = false
+            _isCaptureActive.value = false
+        }
+    }
+
+    fun setCaptureActive(active: Boolean) {
+        _isCaptureActive.value = active
+    }
+
+    /**
+     * Memeriksa apakah layanan benar-benar aktif baik dari referensi aktif
+     * maupun dari Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES.
+     */
+    fun isServiceEnabled(context: Context): Boolean {
+        if (serviceRef?.get() != null) return true
+
+        val expectedComponent = ComponentName(
+            context,
+            ScreenCaptureAccessibilityService::class.java,
+        )
+        val enabledServicesSetting = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabledServicesSetting)
+        while (splitter.hasNext()) {
+            val componentNameString = splitter.next()
+            val enabledComponent = ComponentName.unflattenFromString(componentNameString)
+            if (enabledComponent != null && enabledComponent == expectedComponent) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Meminta layanan aksesibilitas memulai alur tangkap layar.
+     * @return true jika perintah berhasil dikirim ke layanan yang sedang aktif.
+     */
+    fun requestCapture(dismissShadeFirst: Boolean = true): Boolean {
+        val service = serviceRef?.get() ?: return false
+        service.startCaptureFlow(dismissShadeFirst = dismissShadeFirst)
+        return true
+    }
+}

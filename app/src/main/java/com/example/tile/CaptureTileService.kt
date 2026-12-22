@@ -1,0 +1,79 @@
+package com.example.tile
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Build
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import android.widget.Toast
+import com.example.MainActivity
+import com.example.R
+import com.example.service.CaptureSessionBridge
+
+/**
+ * Quick Settings Tile untuk memicu tangkapan area layar.
+ * Jika AccessibilityService belum aktif, tile otomatis membuka halaman utama aplikasi.
+ */
+class CaptureTileService : TileService() {
+
+    override fun onStartListening() {
+        super.onStartListening()
+        refreshTileState()
+    }
+
+    override fun onClick() {
+        super.onClick()
+
+        val serviceReady = CaptureSessionBridge.isServiceEnabled(this)
+        if (!serviceReady) {
+            openHomeScreen()
+            return
+        }
+
+        val triggered = CaptureSessionBridge.requestCapture(dismissShadeFirst = true)
+        if (!triggered) {
+            Toast.makeText(
+                applicationContext,
+                getString(R.string.toast_service_inactive),
+                Toast.LENGTH_SHORT,
+            ).show()
+            openHomeScreen()
+        }
+    }
+
+    private fun refreshTileState() {
+        val tile = qsTile ?: return
+        val enabled = CaptureSessionBridge.isServiceEnabled(this)
+        tile.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.label = getString(R.string.qs_tile_label)
+        tile.subtitle = getString(
+            if (enabled) R.string.qs_tile_subtitle_ready else R.string.qs_tile_subtitle_inactive,
+        )
+        tile.updateTile()
+    }
+
+    private fun openHomeScreen() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                REQUEST_CODE_OPEN_HOME,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            startActivityAndCollapse(pendingIntent)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(intent)
+        }
+    }
+
+    companion object {
+        private const val REQUEST_CODE_OPEN_HOME = 1001
+    }
+}
