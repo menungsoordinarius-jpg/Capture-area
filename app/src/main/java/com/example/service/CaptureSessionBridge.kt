@@ -23,6 +23,9 @@ object CaptureSessionBridge {
     private val _isCaptureActive = MutableStateFlow(false)
     val isCaptureActive: StateFlow<Boolean> = _isCaptureActive.asStateFlow()
 
+    private val _isLiveActive = MutableStateFlow(false)
+    val isLiveActive: StateFlow<Boolean> = _isLiveActive.asStateFlow()
+
     fun attachService(service: ScreenCaptureAccessibilityService) {
         serviceRef = WeakReference(service)
         _isServiceConnected.value = true
@@ -33,11 +36,16 @@ object CaptureSessionBridge {
             serviceRef = null
             _isServiceConnected.value = false
             _isCaptureActive.value = false
+            _isLiveActive.value = false
         }
     }
 
     fun setCaptureActive(active: Boolean) {
         _isCaptureActive.value = active
+    }
+
+    fun setLiveActive(active: Boolean) {
+        _isLiveActive.value = active
     }
 
     /**
@@ -75,6 +83,12 @@ object CaptureSessionBridge {
     fun requestCapture(dismissShadeFirst: Boolean = true): Boolean {
         val service = serviceRef?.get() ?: return false
         service.startCaptureFlow(dismissShadeFirst = dismissShadeFirst)
+        return true
+    }
+
+    fun stopLive(): Boolean {
+        val service = serviceRef?.get() ?: return false
+        service.stopLiveMode(showStoppedToast = true)
         return true
     }
 }

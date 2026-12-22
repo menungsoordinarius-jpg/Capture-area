@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.RectF
 import android.view.Gravity
 import android.view.WindowManager
 
@@ -16,6 +17,7 @@ class OverlayController(
     private val service: AccessibilityService,
     private val onSaveRequested: (fullBitmap: Bitmap, cropRect: Rect, onComplete: (Boolean) -> Unit) -> Unit,
     private val onExtractTextRequested: (fullBitmap: Bitmap, cropRect: Rect, onComplete: () -> Unit) -> Unit,
+    private val onStartLiveRequested: (cropRect: Rect, viewRect: RectF, viewWidth: Int, viewHeight: Int) -> Unit,
     private val onOverlayClosed: () -> Unit,
 ) {
 
@@ -58,6 +60,10 @@ class OverlayController(
                     finishProcessing()
                     dismissWithAnimation()
                 }
+            },
+            onStartLive = { cropRect, viewRect, viewWidth, viewHeight ->
+                dismissImmediately()
+                onStartLiveRequested(cropRect, viewRect, viewWidth, viewHeight)
             },
             onCancel = {
                 dismissWithAnimation()

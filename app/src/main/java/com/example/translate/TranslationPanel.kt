@@ -6,6 +6,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +72,7 @@ fun TranslationPanel(
     onTargetSelected: (String) -> Unit,
     onSwapLanguages: () -> Unit,
     onRetry: () -> Unit,
+    onCopyError: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -271,10 +275,15 @@ fun TranslationPanel(
                 }
 
                 is TranslationUiState.DownloadFailed -> {
+                    val errorDetail = state.message?.takeIf { it.isNotBlank() }
                     TranslationMessageBox(
                         message = stringResource(R.string.translate_error_download_failed),
+                        detailMessage = errorDetail,
                         showRetry = true,
                         onRetry = onRetry,
+                        onCopyError = {
+                            onCopyError(errorDetail ?: "")
+                        },
                     )
                 }
 
@@ -396,16 +405,19 @@ private fun TranslationProgressBox(message: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TranslationMessageBox(
     message: String,
     showRetry: Boolean,
     onRetry: () -> Unit,
+    detailMessage: String? = null,
+    onCopyError: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -427,19 +439,77 @@ private fun TranslationMessageBox(
             )
         }
 
-        if (showRetry) {
-            TextButton(
-                onClick = onRetry,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("translate_retry_button"),
+        if (!detailMessage.isNullOrBlank()) {
+            val detailVScroll = rememberScrollState()
+            val detailHScroll = rememberScrollState()
+            SelectionContainer {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 100.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .verticalScroll(detailVScroll)
+                        .horizontalScroll(detailHScroll)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = detailMessage,
+                        style = TextStyle(
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        softWrap = false,
+                        modifier = Modifier.testTag("translate_error_detail_text"),
+                    )
+                }
+            }
+        }
+
+        if (showRetry || onCopyError != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(text = stringResource(R.string.translate_retry))
+                if (onCopyError != null) {
+                    TextButton(
+                        onClick = onCopyError,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("translate_copy_error_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.translate_action_copy_error))
+                    }
+                }
+
+                if (showRetry) {
+                    TextButton(
+                        onClick = onRetry,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("translate_retry_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.translate_retry))
+                    }
+                }
             }
         }
     }

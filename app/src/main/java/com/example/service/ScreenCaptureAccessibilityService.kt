@@ -1,14 +1,21 @@
 package com.example.service
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 import com.example.R
+import com.example.live.LiveTranslationController
 import com.example.ocr.OcrRecognizer
 import com.example.ocr.OcrResultActivity
 import com.example.overlay.OverlayController
@@ -20,7 +27,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.Executors
+import kotlin.coroutines.resume
 
 /**
  * AccessibilityService utama untuk:
@@ -40,6 +49,16 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
 
     private var pendingCaptureJob: Job? = null
     private var overlayController: OverlayController? = null
+    private var liveController: LiveTranslationController? = null
+    private var screenOffReceiverRegistered = false
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                stopLiveMode(showStoppedToast = false)
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -47,9 +66,25 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
             service = this,
             onSaveRequested = ::handleSaveCrop,
             onExtractTextRequested = ::handleExtractText,
+            onStartLiveRequested = ::handleStartLive,
             onOverlayClosed = ::handleOverlayClosed,
         )
+        liveController = LiveTranslationController(
+            service = this,
+            scope = serviceScope,
+            captureScreenshotBitmap = ::captureSingleScreenshotBitmap,
+            onStopped = ::handleLiveStopped,
+        )
         CaptureSessionBridge.attachService(this)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val live = liveController
+        if (live != null && live.isActive && newConfig.orientation != live.currentOrientation) {
+            live.stop()
+            showToast(getString(R.string.live_stopped_orientation_toast))
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -201,6 +236,76 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun handleStartLive(
+        cropRect: Rect,
+        viewRect: RectF,
+        viewWidth: Int,
+        viewHeight: Int,
+    ) {
+        val live = liveController ?: return
+        registerScreenOffReceiver()
+        CaptureSessionBridge.setLiveActive(true)
+        live.start(
+            cropRect = cropRect,
+            viewRect = viewRect,
+            viewportWidth = viewWidth,
+            viewportHeight = viewHeight,
+            orientation = resources.configuration.orientation,
+        )
+    }
+
+    fun stopLiveMode(showStoppedToast: Boolean = false) {
+        val live = liveController
+        val wasActive = live?.isActive == true
+        live?.stop()
+        if (showStoppedToast && wasActive) {
+            showToast(getString(R.string.live_stopped_toast))
+        }
+    }
+
+    private fun handleLiveStopped() {
+        unregisterScreenOffReceiver()
+        CaptureSessionBridge.setLiveActive(false)
+    }
+
+    private suspend fun captureSingleScreenshotBitmap(): Bitmap? =
+        suspendCancellableCoroutine { continuation ->
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                screenshotExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val softwareBitmap = copyHardwareBufferToArgb8888(screenshot)
+                        if (continuation.isActive) {
+                            continuation.resume(softwareBitmap)
+                        } else {
+                            safeRecycle(softwareBitmap)
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        if (continuation.isActive) {
+                            continuation.resume(null)
+                        }
+                    }
+                },
+            )
+        }
+
+    private fun registerScreenOffReceiver() {
+        if (screenOffReceiverRegistered) return
+        runCatching {
+            registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+            screenOffReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterScreenOffReceiver() {
+        if (!screenOffReceiverRegistered) return
+        runCatching { unregisterReceiver(screenOffReceiver) }
+        screenOffReceiverRegistered = false
+    }
+
     private fun handleOverlayClosed() {
         CaptureSessionBridge.setCaptureActive(false)
     }
@@ -208,6 +313,9 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
     private fun dismissAndCleanup() {
         pendingCaptureJob?.cancel()
         pendingCaptureJob = null
+        liveController?.stop(notify = false)
+        unregisterScreenOffReceiver()
+        CaptureSessionBridge.setLiveActive(false)
         overlayController?.dismissImmediately()
         CaptureSessionBridge.setCaptureActive(false)
     }

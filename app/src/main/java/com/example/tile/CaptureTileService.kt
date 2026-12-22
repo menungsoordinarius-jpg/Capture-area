@@ -30,6 +30,13 @@ class CaptureTileService : TileService() {
             return
         }
 
+        // Menekan tile saat mode Live aktif akan menghentikannya
+        if (CaptureSessionBridge.isLiveActive.value) {
+            CaptureSessionBridge.stopLive()
+            refreshTileState()
+            return
+        }
+
         val triggered = CaptureSessionBridge.requestCapture(dismissShadeFirst = true)
         if (!triggered) {
             Toast.makeText(
@@ -44,10 +51,15 @@ class CaptureTileService : TileService() {
     private fun refreshTileState() {
         val tile = qsTile ?: return
         val enabled = CaptureSessionBridge.isServiceEnabled(this)
+        val liveActive = CaptureSessionBridge.isLiveActive.value
         tile.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = getString(R.string.qs_tile_label)
         tile.subtitle = getString(
-            if (enabled) R.string.qs_tile_subtitle_ready else R.string.qs_tile_subtitle_inactive,
+            when {
+                !enabled -> R.string.qs_tile_subtitle_inactive
+                liveActive -> R.string.qs_tile_subtitle_live
+                else -> R.string.qs_tile_subtitle_ready
+            },
         )
         tile.updateTile()
     }

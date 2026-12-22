@@ -45,6 +45,7 @@ class LensSelectionOverlayView(
     private var screenshot: Bitmap?,
     private val onSave: (cropRect: Rect, finishSaving: (Boolean) -> Unit) -> Unit,
     private val onExtractText: (cropRect: Rect, finishProcessing: () -> Unit) -> Unit,
+    private val onStartLive: (cropRect: Rect, viewRect: RectF, viewWidth: Int, viewHeight: Int) -> Unit,
     private val onCancel: () -> Unit,
 ) : FrameLayout(context) {
 
@@ -162,9 +163,10 @@ class LensSelectionOverlayView(
         textAlign = Paint.Align.CENTER
     }
 
-    // Komponen UI mengambang (petunjuk + bar aksi Batal/Ambil Teks/Simpan)
+    // Komponen UI mengambang (petunjuk + bar aksi Batal/Live/Ambil Teks/Simpan)
     private val hintPill: TextView
     private val actionBar: LinearLayout
+    private val liveButton: TextView
     private val ocrButton: TextView
     private val saveButton: TextView
     private val cancelButton: TextView
@@ -178,6 +180,7 @@ class LensSelectionOverlayView(
         hintPill = buildHintPill()
         actionBar = buildActionBar()
         cancelButton = actionBar.findViewWithTag(TAG_CANCEL_BTN)
+        liveButton = actionBar.findViewWithTag(TAG_LIVE_BTN)
         ocrButton = actionBar.findViewWithTag(TAG_OCR_BTN)
         saveButton = actionBar.findViewWithTag(TAG_SAVE_BTN)
 
@@ -733,12 +736,12 @@ class LensSelectionOverlayView(
             tag = TAG_CANCEL_BTN
             text = context.getString(R.string.overlay_action_cancel)
             setTextColor(Color.argb(235, 241, 245, 249))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create(sansTypeface, Typeface.BOLD)
             gravity = Gravity.CENTER
             minHeight = dpInt(48f)
-            minWidth = dpInt(72f)
-            setPadding(dpInt(16f), dpInt(10f), dpInt(16f), dpInt(10f))
+            minWidth = dpInt(60f)
+            setPadding(dpInt(12f), dpInt(8f), dpInt(12f), dpInt(8f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(999f)
@@ -752,16 +755,43 @@ class LensSelectionOverlayView(
             }
         }
 
+        val live = TextView(context).apply {
+            tag = TAG_LIVE_BTN
+            text = context.getString(R.string.overlay_action_live)
+            setTextColor(Color.rgb(167, 243, 208))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create(sansTypeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minHeight = dpInt(48f)
+            minWidth = dpInt(64f)
+            setPadding(dpInt(12f), dpInt(8f), dpInt(12f), dpInt(8f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999f)
+                setColor(Color.argb(54, 16, 185, 129))
+                setStroke(dpInt(1f), Color.argb(150, 16, 185, 129))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = dpInt(5f)
+            }
+            setOnClickListener {
+                triggerLive()
+            }
+        }
+
         val ocr = TextView(context).apply {
             tag = TAG_OCR_BTN
             text = context.getString(R.string.overlay_action_ocr)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create(sansTypeface, Typeface.BOLD)
             gravity = Gravity.CENTER
             minHeight = dpInt(48f)
-            minWidth = dpInt(96f)
-            setPadding(dpInt(16f), dpInt(10f), dpInt(16f), dpInt(10f))
+            minWidth = dpInt(82f)
+            setPadding(dpInt(12f), dpInt(8f), dpInt(12f), dpInt(8f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(999f)
@@ -772,7 +802,7 @@ class LensSelectionOverlayView(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                marginStart = dpInt(6f)
+                marginStart = dpInt(5f)
             }
             setOnClickListener {
                 triggerOcr()
@@ -783,12 +813,12 @@ class LensSelectionOverlayView(
             tag = TAG_SAVE_BTN
             text = context.getString(R.string.overlay_action_save)
             setTextColor(Color.rgb(7, 17, 29))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create(sansTypeface, Typeface.BOLD)
             gravity = Gravity.CENTER
             minHeight = dpInt(48f)
-            minWidth = dpInt(82f)
-            setPadding(dpInt(18f), dpInt(10f), dpInt(18f), dpInt(10f))
+            minWidth = dpInt(68f)
+            setPadding(dpInt(14f), dpInt(8f), dpInt(14f), dpInt(8f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(999f)
@@ -798,7 +828,7 @@ class LensSelectionOverlayView(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                marginStart = dpInt(6f)
+                marginStart = dpInt(5f)
             }
             setOnClickListener {
                 triggerSave()
@@ -806,6 +836,7 @@ class LensSelectionOverlayView(
         }
 
         bar.addView(cancel)
+        bar.addView(live)
         bar.addView(ocr)
         bar.addView(save)
         return bar
@@ -829,6 +860,7 @@ class LensSelectionOverlayView(
 
         isSaving = true
         saveButton.isEnabled = false
+        liveButton.isEnabled = false
         ocrButton.isEnabled = false
         cancelButton.isEnabled = false
         saveButton.text = context.getString(R.string.overlay_saving)
@@ -837,6 +869,27 @@ class LensSelectionOverlayView(
         onSave(cropRect) {
             isSaving = false
         }
+    }
+
+    private fun triggerLive() {
+        if (isSaving || !hasSelection) return
+        val bmp = screenshot ?: return
+        if (bmp.isRecycled) return
+
+        val cropRect = CoordinateMapper.mapViewRectToBitmapRect(
+            viewRect = selectionRect,
+            viewWidth = width,
+            viewHeight = height,
+            bitmapWidth = bmp.width,
+            bitmapHeight = bmp.height,
+        )
+        if (cropRect.width() < 2 || cropRect.height() < 2) {
+            return
+        }
+
+        isSaving = true
+        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        onStartLive(cropRect, RectF(selectionRect), width, height)
     }
 
     private fun triggerOcr() {
@@ -857,6 +910,7 @@ class LensSelectionOverlayView(
 
         isSaving = true
         saveButton.isEnabled = false
+        liveButton.isEnabled = false
         ocrButton.isEnabled = false
         cancelButton.isEnabled = false
         ocrButton.text = context.getString(R.string.overlay_processing_ocr)
@@ -869,6 +923,7 @@ class LensSelectionOverlayView(
 
     private fun updateActionBarVisibility() {
         val showActions = hasSelection && selectionRect.width() >= dp(16f) && selectionRect.height() >= dp(16f)
+        liveButton.visibility = if (showActions) View.VISIBLE else View.GONE
         ocrButton.visibility = if (showActions) View.VISIBLE else View.GONE
         saveButton.visibility = if (showActions) View.VISIBLE else View.GONE
     }
@@ -904,6 +959,7 @@ class LensSelectionOverlayView(
 
     companion object {
         private const val TAG_CANCEL_BTN = "btn_cancel"
+        private const val TAG_LIVE_BTN = "btn_live"
         private const val TAG_OCR_BTN = "btn_ocr"
         private const val TAG_SAVE_BTN = "btn_save"
     }

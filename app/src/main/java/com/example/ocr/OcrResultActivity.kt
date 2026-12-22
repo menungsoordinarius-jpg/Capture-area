@@ -73,10 +73,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.R
+import com.example.translate.ModelDownloadState
 import com.example.translate.OnDeviceTranslator
 import com.example.translate.TranslationLanguageCatalog
+import com.example.translate.TranslationModelDownloadManager
 import com.example.translate.TranslationPanel
 import com.example.translate.TranslationPreferences
 import com.example.translate.TranslationUiState
@@ -101,6 +105,7 @@ class OcrResultActivity : ComponentActivity() {
     private lateinit var preferences: TranslationPreferences
     private val translator by lazy { OnDeviceTranslator() }
     private var translationJob: Job? = null
+    private var waitingForDownloadCompletion = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -110,6 +115,8 @@ class OcrResultActivity : ComponentActivity() {
         sourceLanguageCode = preferences.getSourceLanguage()
         targetLanguageCode = preferences.getTargetLanguage()
         currentResult = resolveResult(intent)
+        syncWithModelDownloadState()
+        observeModelDownloadState()
 
         setContent {
             TangkapAreaTheme {
@@ -154,9 +161,11 @@ class OcrResultActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         translationJob?.cancel()
+        waitingForDownloadCompletion = false
         showTranslationPanel = false
         translationState = TranslationUiState.Idle
         currentResult = resolveResult(intent)
+        syncWithModelDownloadState()
     }
 
     override fun onDestroy() {
@@ -165,8 +174,77 @@ class OcrResultActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun syncWithModelDownloadState() {
+        if (currentResult !is OcrResult.Success) return
+        when (val state = TranslationModelDownloadManager.downloadState.value) {
+            is ModelDownloadState.Downloading -> {
+                showTranslationPanel = true
+                waitingForDownloadCompletion = true
+                translationState = TranslationUiState.DownloadingModel(state.languageLabel)
+            }
+
+            is ModelDownloadState.Failed -> {
+                showTranslationPanel = true
+                waitingForDownloadCompletion = false
+                translationState = TranslationUiState.DownloadFailed(state.errorMessage)
+            }
+
+            ModelDownloadState.Idle -> Unit
+        }
+    }
+
+    private fun observeModelDownloadState() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                TranslationModelDownloadManager.downloadState.collect { state ->
+                    when (state) {
+                        is ModelDownloadState.Downloading -> {
+                            if (currentResult is OcrResult.Success) {
+                                showTranslationPanel = true
+                                if (translationJob?.isActive != true) {
+                                    waitingForDownloadCompletion = true
+                                }
+                                translationState = TranslationUiState.DownloadingModel(state.languageLabel)
+                            }
+                        }
+
+                        is ModelDownloadState.Failed -> {
+                            if (showTranslationPanel || waitingForDownloadCompletion) {
+                                waitingForDownloadCompletion = false
+                                showTranslationPanel = true
+                                translationState = TranslationUiState.DownloadFailed(state.errorMessage)
+                            }
+                        }
+
+                        ModelDownloadState.Idle -> {
+                            if (waitingForDownloadCompletion) {
+                                waitingForDownloadCompletion = false
+                                if (currentResult is OcrResult.Success && translationJob?.isActive != true) {
+                                    startTranslation()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun startTranslation() {
         val text = (currentResult as? OcrResult.Success)?.text ?: return
+
+        // Jika masih ada unduhan model yang berjalan di scope aplikasi, cukup
+        // tampilkan status yang sedang berlangsung tanpa memulai unduhan baru.
+        val activeDownload = TranslationModelDownloadManager.downloadState.value
+        if (activeDownload is ModelDownloadState.Downloading) {
+            showTranslationPanel = true
+            waitingForDownloadCompletion = true
+            translationState = TranslationUiState.DownloadingModel(activeDownload.languageLabel)
+            return
+        }
+
+        TranslationModelDownloadManager.clearError()
+        waitingForDownloadCompletion = false
         translationJob?.cancel()
         translationJob = lifecycleScope.launch {
             val outcome = translator.translate(
@@ -176,6 +254,7 @@ class OcrResultActivity : ComponentActivity() {
                 onStateChanged = { progressState ->
                     translationState = progressState
                 },
+                usePersistentDownloadManager = true,
             )
             translationState = outcome
         }
@@ -434,6 +513,15 @@ private fun OcrResultDialogContent(
                                         onTargetSelected = onTargetSelected,
                                         onSwapLanguages = onSwapLanguages,
                                         onRetry = onRetryTranslate,
+                                        onCopyError = { detail ->
+                                            val fallback = context.getString(R.string.translate_error_download_failed)
+                                            copyTextToClipboard(
+                                                context = context,
+                                                label = context.getString(R.string.translate_action_copy_error),
+                                                text = detail.ifBlank { fallback },
+                                                toastRes = R.string.translate_error_copied_toast,
+                                            )
+                                        },
                                     )
                                 }
                             }

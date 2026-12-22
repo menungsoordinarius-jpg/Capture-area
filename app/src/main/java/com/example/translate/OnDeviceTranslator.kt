@@ -53,6 +53,7 @@ class OnDeviceTranslator {
         sourceSelectionCode: String,
         targetCode: String,
         onStateChanged: (TranslationUiState) -> Unit,
+        usePersistentDownloadManager: Boolean = false,
     ): TranslationUiState {
         if (text.isBlank()) {
             return TranslationUiState.Success(
@@ -100,20 +101,33 @@ class OnDeviceTranslator {
         val targetMlKit = TranslateLanguage.fromLanguageTag(targetCode)
             ?: return TranslationUiState.Failed("Bahasa tujuan tidak didukung.")
 
-        val translator = getOrCreateTranslator(sourceMlKit, targetMlKit)
-
         // Cek apakah model bahasa sumber/tujuan perlu diunduh
-        val missingLabels = findMissingModelLabels(sourceMlKit, targetMlKit)
-        if (missingLabels.isNotEmpty()) {
-            onStateChanged(TranslationUiState.DownloadingModel(missingLabels.joinToString(" & ")))
-            val downloadResult = runCatching {
-                awaitDownloadModel(translator)
-            }
+        if (usePersistentDownloadManager) {
+            val downloadResult = TranslationModelDownloadManager.ensureModelsDownloaded(
+                sourceMlKitCode = sourceMlKit,
+                targetMlKitCode = targetMlKit,
+                onDownloading = { label ->
+                    onStateChanged(TranslationUiState.DownloadingModel(label))
+                },
+            )
             if (downloadResult.isFailure) {
                 return TranslationUiState.DownloadFailed(downloadResult.exceptionOrNull()?.message)
             }
+        } else {
+            val translator = getOrCreateTranslator(sourceMlKit, targetMlKit)
+            val missingLabels = findMissingModelLabels(sourceMlKit, targetMlKit)
+            if (missingLabels.isNotEmpty()) {
+                onStateChanged(TranslationUiState.DownloadingModel(missingLabels.joinToString(" & ")))
+                val downloadResult = runCatching {
+                    awaitDownloadModel(translator)
+                }
+                if (downloadResult.isFailure) {
+                    return TranslationUiState.DownloadFailed(downloadResult.exceptionOrNull()?.message)
+                }
+            }
         }
 
+        val translator = getOrCreateTranslator(sourceMlKit, targetMlKit)
         onStateChanged(TranslationUiState.Translating(if (wasAutoDetected) resolvedSource else null))
 
         return try {

@@ -95,5 +95,21 @@
     <string name="translate_error_download_failed">Gagal mengunduh model bahasa. Periksa koneksi internet lalu coba lagi.</string>
     <string name="translate_error_failed">Terjemahan gagal diproses. Silakan coba lagi.</string>
     <string name="translate_retry">Coba lagi</string>
+    <string name="translate_action_copy_error">Salin error</string>
+    <string name="translate_error_copied_toast">Pesan error disalin ke papan klip</string>
     <string name="cd_swap_languages">Tukar bahasa sumber dan tujuan</string>
+
+    <!-- Mode Live -->
+    <string name="overlay_action_live">✓ Live</string>
+    <string name="live_action_pause">Jeda</string>
+    <string name="live_action_resume">Lanjut</string>
+    <string name="live_action_close">Tutup</string>
+    <string name="live_status_paused">Dijeda</string>
+    <string name="live_status_downloading">Mengunduh model (%1$s)…</string>
+    <string name="live_status_detect_failed">Bahasa tidak terdeteksi</string>
+    <string name="live_status_download_failed">Gagal unduh model</string>
+    <string name="live_status_error">Terjemahan gagal</string>
+    <string name="live_stopped_toast">Mode Live dihentikan</string>
+    <string name="live_stopped_orientation_toast">Mode Live dihentikan karena orientasi berubah</string>
+    <string name="qs_tile_subtitle_live">Live aktif • Ketuk stop</string>
 </resources>
