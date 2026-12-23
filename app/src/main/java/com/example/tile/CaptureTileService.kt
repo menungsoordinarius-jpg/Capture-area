@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import android.widget.Toast
 import com.example.MainActivity
 import com.example.R
 import com.example.service.CaptureSessionBridge
@@ -37,15 +36,9 @@ class CaptureTileService : TileService() {
             return
         }
 
-        val triggered = CaptureSessionBridge.requestCapture(dismissShadeFirst = true)
-        if (!triggered) {
-            Toast.makeText(
-                applicationContext,
-                getString(R.string.toast_service_inactive),
-                Toast.LENGTH_SHORT,
-            ).show()
-            openHomeScreen()
-        }
+        // Tutup panel notifikasi lewat Activity transparan tanpa animasi agar bekerja
+        // andal termasuk di Infinix Hot 60i (XOS).
+        openCaptureTrampoline()
     }
 
     private fun refreshTileState() {
@@ -64,17 +57,27 @@ class CaptureTileService : TileService() {
         tile.updateTile()
     }
 
+    private fun openCaptureTrampoline() {
+        val intent = Intent(this, TileCaptureTrampolineActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+        }
+        launchActivityAndCollapse(intent, REQUEST_CODE_START_CAPTURE)
+    }
+
     private fun openHomeScreen() {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
+        launchActivityAndCollapse(intent, REQUEST_CODE_OPEN_HOME)
+    }
 
+    private fun launchActivityAndCollapse(intent: Intent, requestCode: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val pendingIntent = PendingIntent.getActivity(
                 this,
-                REQUEST_CODE_OPEN_HOME,
+                requestCode,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -87,5 +90,6 @@ class CaptureTileService : TileService() {
 
     companion object {
         private const val REQUEST_CODE_OPEN_HOME = 1001
+        private const val REQUEST_CODE_START_CAPTURE = 1002
     }
 }

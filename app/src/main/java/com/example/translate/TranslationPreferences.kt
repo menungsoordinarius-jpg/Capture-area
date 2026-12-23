@@ -1,11 +1,13 @@
 package com.example.translate
 
 import android.content.Context
+import com.example.ocr.OcrImageMode
 import com.google.mlkit.nl.translate.TranslateLanguage
 
 /**
- * Menyimpan pilihan terakhir bahasa sumber dan tujuan menggunakan SharedPreferences ringan.
- * Default: "Deteksi otomatis" -> "Indonesia".
+ * Menyimpan pilihan terakhir bahasa sumber, tujuan, dan mode gambar OCR
+ * menggunakan SharedPreferences ringan.
+ * Default: "Deteksi otomatis" -> "Indonesia", Mode gambar: "Normal".
  */
 class TranslationPreferences(context: Context) {
 
@@ -37,9 +39,19 @@ class TranslationPreferences(context: Context) {
         prefs.edit().putString(KEY_TARGET_LANG, code).apply()
     }
 
+    fun getImageMode(): OcrImageMode {
+        val saved = prefs.getString(KEY_IMAGE_MODE, OcrImageMode.NORMAL.storageKey)
+        return OcrImageMode.fromStorageKey(saved)
+    }
+
+    fun setImageMode(mode: OcrImageMode) {
+        prefs.edit().putString(KEY_IMAGE_MODE, mode.storageKey).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "tangkap_area_translate_prefs"
         private const val KEY_SOURCE_LANG = "source_language"
         private const val KEY_TARGET_LANG = "target_language"
+        private const val KEY_IMAGE_MODE = "ocr_image_mode"
     }
 }

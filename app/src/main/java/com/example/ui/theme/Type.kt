@@ -21,6 +21,13 @@ val JetBrainsMono = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.SemiBold),
 )
 
+val Roboto = FontFamily(
+    Font(R.font.roboto, FontWeight.Normal),
+    Font(R.font.roboto, FontWeight.Medium),
+    Font(R.font.roboto, FontWeight.SemiBold),
+    Font(R.font.roboto, FontWeight.Bold),
+)
+
 val AppTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = PlusJakartaSans,

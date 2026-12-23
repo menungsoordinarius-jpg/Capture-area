@@ -32,6 +32,15 @@
             android:taskAffinity=""
             android:theme="@style/Theme.TangkapArea.Dialog" />
 
+        <!-- Activity transparan tanpa animasi untuk menutup panel notifikasi dari tile -->
+        <activity
+            android:name=".tile.TileCaptureTrampolineActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.TangkapArea.TransparentNoAnim" />
+
         <!-- Layanan Aksesibilitas untuk menutup panel notifikasi, mengambil screenshot, dan menampilkan overlay -->
         <service
             android:name=".service.ScreenCaptureAccessibilityService"

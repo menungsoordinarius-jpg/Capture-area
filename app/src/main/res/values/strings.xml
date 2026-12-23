@@ -72,6 +72,15 @@
     <string name="ocr_empty_message">Tidak ada teks yang terdeteksi pada area yang dipilih.</string>
     <string name="ocr_error_title">OCR Gagal</string>
     <string name="ocr_error_message">Gagal membaca teks dari gambar. Silakan coba lagi.</string>
+    <string name="ocr_image_mode_label">Mode gambar</string>
+    <string name="ocr_image_mode_normal">Normal</string>
+    <string name="ocr_image_mode_high_contrast">Kontras tinggi</string>
+    <string name="ocr_image_mode_inverted">Warna dibalik</string>
+    <string name="ocr_image_mode_white_text">Teks putih saja</string>
+    <string name="ocr_preview_label">PRATINJAU HASIL PROSES</string>
+    <string name="ocr_preview_upscale_badge">%1$d×</string>
+    <string name="ocr_reprocessing">Memproses ulang…</string>
+    <string name="cd_ocr_preview">Pratinjau gambar hasil proses untuk OCR</string>
     <string name="cd_ocr_close">Tutup dialog hasil teks</string>
 
     <!-- Terjemahan -->

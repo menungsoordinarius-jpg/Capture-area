@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.Roboto
 
 /**
  * Panel terpisah di bawah teks asli yang berisi pemilih bahasa sumber/tujuan,
@@ -244,7 +245,7 @@ fun TranslationPanel(
                                 Text(
                                     text = state.translatedText,
                                     style = TextStyle(
-                                        fontFamily = JetBrainsMono,
+                                        fontFamily = Roboto,
                                         fontWeight = FontWeight.Normal,
                                         fontSize = 13.5.sp,
                                         lineHeight = 20.sp,

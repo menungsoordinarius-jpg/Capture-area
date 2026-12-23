@@ -38,6 +38,8 @@ class LiveSubtitleOverlayController(
 
     private val sansTypeface: Typeface =
         ResourcesCompat.getFont(service, R.font.plus_jakarta_sans) ?: Typeface.DEFAULT
+    private val subtitleTypeface: Typeface =
+        ResourcesCompat.getFont(service, R.font.roboto) ?: Typeface.DEFAULT
 
     private var frameView: LiveFrameView? = null
     private var subtitleContainer: TextView? = null
@@ -162,7 +164,7 @@ class LiveSubtitleOverlayController(
             visibility = View.GONE
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create(sansTypeface, Typeface.BOLD)
+            typeface = Typeface.create(subtitleTypeface, Typeface.BOLD)
             gravity = Gravity.CENTER
             setLineSpacing(dp(2f), 1f)
             maxLines = 4

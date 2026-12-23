@@ -80,9 +80,15 @@ object CaptureSessionBridge {
      * Meminta layanan aksesibilitas memulai alur tangkap layar.
      * @return true jika perintah berhasil dikirim ke layanan yang sedang aktif.
      */
-    fun requestCapture(dismissShadeFirst: Boolean = true): Boolean {
+    fun requestCapture(
+        dismissShadeFirst: Boolean = true,
+        captureDelayMs: Long? = null,
+    ): Boolean {
         val service = serviceRef?.get() ?: return false
-        service.startCaptureFlow(dismissShadeFirst = dismissShadeFirst)
+        service.startCaptureFlow(
+            dismissShadeFirst = dismissShadeFirst,
+            captureDelayMs = captureDelayMs,
+        )
         return true
     }
 

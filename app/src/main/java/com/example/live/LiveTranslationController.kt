@@ -123,6 +123,7 @@ class LiveTranslationController(
             OcrRecognizer.recognizeFromCrop(
                 sourceBitmap = fullBitmap,
                 cropRect = cropRect,
+                imageMode = preferences.getImageMode(),
             )
         } finally {
             // Selalu bebaskan bitmap layar penuh begitu OCR selesai pada putaran ini

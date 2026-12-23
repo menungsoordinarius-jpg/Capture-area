@@ -4,12 +4,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,7 +50,9 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +69,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -84,7 +90,7 @@ import com.example.translate.TranslationModelDownloadManager
 import com.example.translate.TranslationPanel
 import com.example.translate.TranslationPreferences
 import com.example.translate.TranslationUiState
-import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.Roboto
 import com.example.ui.theme.TangkapAreaTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -97,6 +103,11 @@ import kotlinx.coroutines.launch
 class OcrResultActivity : ComponentActivity() {
 
     private var currentResult by mutableStateOf<OcrResult>(OcrResult.Empty)
+    private var selectedImageMode by mutableStateOf(OcrImageMode.NORMAL)
+    private var processedPreviewBitmap by mutableStateOf<Bitmap?>(null)
+    private var upscaleFactor by mutableStateOf(1)
+    private var isReprocessingOcr by mutableStateOf(false)
+    private var rawCropBitmap: Bitmap? = null
     private var showTranslationPanel by mutableStateOf(false)
     private var translationState by mutableStateOf<TranslationUiState>(TranslationUiState.Idle)
     private var sourceLanguageCode by mutableStateOf(TranslationLanguageCatalog.AUTO_DETECT_CODE)
@@ -105,6 +116,7 @@ class OcrResultActivity : ComponentActivity() {
     private lateinit var preferences: TranslationPreferences
     private val translator by lazy { OnDeviceTranslator() }
     private var translationJob: Job? = null
+    private var reprocessJob: Job? = null
     private var waitingForDownloadCompletion = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -114,7 +126,7 @@ class OcrResultActivity : ComponentActivity() {
         preferences = TranslationPreferences(this)
         sourceLanguageCode = preferences.getSourceLanguage()
         targetLanguageCode = preferences.getTargetLanguage()
-        currentResult = resolveResult(intent)
+        applyIncomingPayload(resolvePayload(intent))
         syncWithModelDownloadState()
         observeModelDownloadState()
 
@@ -122,10 +134,15 @@ class OcrResultActivity : ComponentActivity() {
             TangkapAreaTheme {
                 OcrResultDialogContent(
                     result = currentResult,
+                    selectedImageMode = selectedImageMode,
+                    processedPreview = processedPreviewBitmap,
+                    upscaleFactor = upscaleFactor,
+                    isReprocessing = isReprocessingOcr,
                     showTranslationPanel = showTranslationPanel,
                     translationState = translationState,
                     sourceCode = sourceLanguageCode,
                     targetCode = targetLanguageCode,
+                    onImageModeSelected = ::handleImageModeSelected,
                     onTranslateClick = {
                         showTranslationPanel = true
                         startTranslation()
@@ -161,17 +178,97 @@ class OcrResultActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         translationJob?.cancel()
+        reprocessJob?.cancel()
+        isReprocessingOcr = false
         waitingForDownloadCompletion = false
         showTranslationPanel = false
         translationState = TranslationUiState.Idle
-        currentResult = resolveResult(intent)
+        applyIncomingPayload(resolvePayload(intent))
         syncWithModelDownloadState()
     }
 
     override fun onDestroy() {
         translationJob?.cancel()
+        reprocessJob?.cancel()
+        val oldPreview = processedPreviewBitmap
+        val oldRaw = rawCropBitmap
+        processedPreviewBitmap = null
+        rawCropBitmap = null
         translator.close()
         super.onDestroy()
+        recycleBitmapSafely(oldPreview)
+        if (oldRaw !== oldPreview) {
+            recycleBitmapSafely(oldRaw)
+        }
+    }
+
+    private fun applyIncomingPayload(payload: OcrSessionPayload) {
+        val oldPreview = processedPreviewBitmap
+        val oldRaw = rawCropBitmap
+
+        currentResult = payload.result
+        selectedImageMode = payload.imageMode
+        rawCropBitmap = payload.rawCropBitmap
+        processedPreviewBitmap = payload.processedPreviewBitmap
+        upscaleFactor = payload.upscaleFactor
+
+        scheduleRecycleIfReplaced(oldPreview, processedPreviewBitmap, rawCropBitmap)
+        if (oldRaw !== oldPreview) {
+            scheduleRecycleIfReplaced(oldRaw, processedPreviewBitmap, rawCropBitmap)
+        }
+    }
+
+    private fun handleImageModeSelected(mode: OcrImageMode) {
+        if (mode == selectedImageMode && !isReprocessingOcr) return
+        selectedImageMode = mode
+        preferences.setImageMode(mode)
+
+        val raw = rawCropBitmap
+        if (raw == null || raw.isRecycled) return
+
+        reprocessJob?.cancel()
+        isReprocessingOcr = true
+        reprocessJob = lifecycleScope.launch {
+            val output = OcrRecognizer.recognizeFromBitmapWithPreview(
+                rawBitmap = raw,
+                imageMode = mode,
+            )
+            if (mode != selectedImageMode) {
+                recycleBitmapSafely(output.processedPreview)
+                return@launch
+            }
+            val oldPreview = processedPreviewBitmap
+            currentResult = output.result
+            processedPreviewBitmap = output.processedPreview
+            upscaleFactor = output.upscaleFactor
+            isReprocessingOcr = false
+            scheduleRecycleIfReplaced(oldPreview, processedPreviewBitmap, rawCropBitmap)
+        }
+    }
+
+    private fun scheduleRecycleIfReplaced(
+        oldBitmap: Bitmap?,
+        currentPreview: Bitmap?,
+        currentRaw: Bitmap?,
+    ) {
+        if (oldBitmap == null || oldBitmap.isRecycled) return
+        if (oldBitmap === currentPreview || oldBitmap === currentRaw) return
+        val decor = window?.decorView
+        if (decor != null) {
+            decor.post {
+                decor.post {
+                    recycleBitmapSafely(oldBitmap)
+                }
+            }
+        } else {
+            recycleBitmapSafely(oldBitmap)
+        }
+    }
+
+    private fun recycleBitmapSafely(bitmap: Bitmap?) {
+        if (bitmap != null && !bitmap.isRecycled) {
+            bitmap.recycle()
+        }
     }
 
     private fun syncWithModelDownloadState() {
@@ -260,16 +357,20 @@ class OcrResultActivity : ComponentActivity() {
         }
     }
 
-    private fun resolveResult(intent: Intent?): OcrResult {
-        OcrResultHolder.consume()?.let { return it }
+    private fun resolvePayload(intent: Intent?): OcrSessionPayload {
+        OcrResultHolder.consumePayload()?.let { return it }
 
         val status = intent?.getStringExtra(EXTRA_STATUS)
         val text = intent?.getStringExtra(EXTRA_TEXT).orEmpty()
-        return when (status) {
+        val result = when (status) {
             STATUS_SUCCESS -> if (text.isBlank()) OcrResult.Empty else OcrResult.Success(text)
             STATUS_ERROR -> OcrResult.Error(intent?.getStringExtra(EXTRA_ERROR_MESSAGE))
             else -> OcrResult.Empty
         }
+        return OcrSessionPayload(
+            result = result,
+            imageMode = preferences.getImageMode(),
+        )
     }
 
     companion object {
@@ -281,9 +382,12 @@ class OcrResultActivity : ComponentActivity() {
         const val STATUS_EMPTY = "empty"
         const val STATUS_ERROR = "error"
 
-        fun createIntent(context: Context, result: OcrResult): Intent {
-            OcrResultHolder.put(result)
-            val status = when (result) {
+        fun createIntent(context: Context, result: OcrResult): Intent =
+            createIntent(context, OcrSessionPayload(result = result))
+
+        fun createIntent(context: Context, payload: OcrSessionPayload): Intent {
+            OcrResultHolder.putPayload(payload)
+            val status = when (payload.result) {
                 is OcrResult.Success -> STATUS_SUCCESS
                 OcrResult.Empty -> STATUS_EMPTY
                 is OcrResult.Error -> STATUS_ERROR
@@ -302,10 +406,15 @@ class OcrResultActivity : ComponentActivity() {
 @Composable
 private fun OcrResultDialogContent(
     result: OcrResult,
+    selectedImageMode: OcrImageMode,
+    processedPreview: Bitmap?,
+    upscaleFactor: Int,
+    isReprocessing: Boolean,
     showTranslationPanel: Boolean,
     translationState: TranslationUiState,
     sourceCode: String,
     targetCode: String,
+    onImageModeSelected: (OcrImageMode) -> Unit,
     onTranslateClick: () -> Unit,
     onSourceSelected: (String) -> Unit,
     onTargetSelected: (String) -> Unit,
@@ -413,19 +522,27 @@ private fun OcrResultDialogContent(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Area konten utama
-                when (result) {
-                    is OcrResult.Success -> {
-                        val verticalScroll = rememberScrollState()
-                        val horizontalScroll = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ImageModeAndPreviewSection(
+                        selectedMode = selectedImageMode,
+                        previewBitmap = processedPreview,
+                        upscaleFactor = upscaleFactor,
+                        isReprocessing = isReprocessing,
+                        onModeSelected = onImageModeSelected,
+                    )
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .verticalScroll(rememberScrollState())
-                                .padding(vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                    when (result) {
+                        is OcrResult.Success -> {
+                            val verticalScroll = rememberScrollState()
+                            val horizontalScroll = rememberScrollState()
+
                             // Header kecil untuk teks asli + tombol Terjemahkan
                             Row(
                                 modifier = Modifier
@@ -484,7 +601,7 @@ private fun OcrResultDialogContent(
                                         Text(
                                             text = result.text,
                                             style = TextStyle(
-                                                fontFamily = JetBrainsMono,
+                                                fontFamily = Roboto,
                                                 fontWeight = FontWeight.Normal,
                                                 fontSize = 13.5.sp,
                                                 lineHeight = 20.sp,
@@ -526,24 +643,24 @@ private fun OcrResultDialogContent(
                                 }
                             }
                         }
-                    }
 
-                    OcrResult.Empty -> {
-                        OcrStatusMessage(
-                            icon = Icons.Outlined.TextFields,
-                            iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            title = stringResource(R.string.ocr_empty_title),
-                            message = stringResource(R.string.ocr_empty_message),
-                        )
-                    }
+                        OcrResult.Empty -> {
+                            OcrStatusMessage(
+                                icon = Icons.Outlined.TextFields,
+                                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                title = stringResource(R.string.ocr_empty_title),
+                                message = stringResource(R.string.ocr_empty_message),
+                            )
+                        }
 
-                    is OcrResult.Error -> {
-                        OcrStatusMessage(
-                            icon = Icons.Outlined.ErrorOutline,
-                            iconTint = MaterialTheme.colorScheme.error,
-                            title = stringResource(R.string.ocr_error_title),
-                            message = stringResource(R.string.ocr_error_message),
-                        )
+                        is OcrResult.Error -> {
+                            OcrStatusMessage(
+                                icon = Icons.Outlined.ErrorOutline,
+                                iconTint = MaterialTheme.colorScheme.error,
+                                title = stringResource(R.string.ocr_error_title),
+                                message = stringResource(R.string.ocr_error_message),
+                            )
+                        }
                     }
                 }
 
@@ -624,6 +741,121 @@ private fun OcrResultDialogContent(
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImageModeAndPreviewSection(
+    selectedMode: OcrImageMode,
+    previewBitmap: Bitmap?,
+    upscaleFactor: Int,
+    isReprocessing: Boolean,
+    onModeSelected: (OcrImageMode) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.ocr_image_mode_label),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            if (isReprocessing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = stringResource(R.string.ocr_reprocessing),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OcrImageMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = mode == selectedMode,
+                    onClick = { onModeSelected(mode) },
+                    label = {
+                        Text(
+                            text = stringResource(mode.labelRes),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    },
+                    modifier = Modifier.testTag("ocr_image_mode_${mode.testTagSuffix}"),
+                )
+            }
+        }
+
+        if (previewBitmap != null && !previewBitmap.isRecycled) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.ocr_preview_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (upscaleFactor > 1) {
+                        Text(
+                            text = stringResource(R.string.ocr_preview_upscale_badge, upscaleFactor),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp, max = 128.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .padding(6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        bitmap = previewBitmap.asImageBitmap(),
+                        contentDescription = stringResource(R.string.cd_ocr_preview),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 116.dp)
+                            .testTag("ocr_processed_preview_image"),
+                    )
                 }
             }
         }

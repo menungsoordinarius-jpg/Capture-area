@@ -18,8 +18,10 @@ import com.example.R
 import com.example.live.LiveTranslationController
 import com.example.ocr.OcrRecognizer
 import com.example.ocr.OcrResultActivity
+import com.example.ocr.OcrSessionPayload
 import com.example.overlay.OverlayController
 import com.example.storage.ImageCropStorage
+import com.example.translate.TranslationPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,7 +115,10 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
      * Memulai alur penangkapan layar:
      * tutup panel notifikasi -> tunggu ~500 ms -> takeScreenshot().
      */
-    fun startCaptureFlow(dismissShadeFirst: Boolean = true) {
+    fun startCaptureFlow(
+        dismissShadeFirst: Boolean = true,
+        captureDelayMs: Long? = null,
+    ) {
         if (CaptureSessionBridge.isCaptureActive.value || overlayController?.isShowing == true) {
             showToast(getString(R.string.toast_capture_busy))
             return
@@ -128,8 +133,8 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
                 // Tunggu ~500 ms agar panel notifikasi/Quick Settings benar-benar menghilang
                 delay(SHADE_DISMISS_DELAY_MS)
             } else {
-                // Jeda singkat saat dipicu dari dalam aplikasi agar ripple/dialog selesai
-                delay(IN_APP_CAPTURE_DELAY_MS)
+                // Tunggu selesai menutup panel (600 ms dari Activity transparan tile) atau jeda singkat dari aplikasi
+                delay(captureDelayMs ?: IN_APP_CAPTURE_DELAY_MS)
             }
 
             requestHardwareScreenshot()
@@ -226,12 +231,21 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         onComplete: () -> Unit,
     ) {
         serviceScope.launch {
-            val result = OcrRecognizer.recognizeFromCrop(
+            val imageMode = TranslationPreferences(applicationContext).getImageMode()
+            val output = OcrRecognizer.recognizeFromCropWithPreview(
                 sourceBitmap = fullBitmap,
                 cropRect = cropRect,
+                imageMode = imageMode,
             )
             onComplete()
-            val intent = OcrResultActivity.createIntent(applicationContext, result)
+            val payload = OcrSessionPayload(
+                result = output.result,
+                imageMode = output.imageMode,
+                rawCropBitmap = output.rawCropPreview,
+                processedPreviewBitmap = output.processedPreview,
+                upscaleFactor = output.upscaleFactor,
+            )
+            val intent = OcrResultActivity.createIntent(applicationContext, payload)
             runCatching { startActivity(intent) }
         }
     }
