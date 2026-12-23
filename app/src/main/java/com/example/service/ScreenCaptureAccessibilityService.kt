@@ -20,6 +20,9 @@ import com.example.ocr.OcrRecognizer
 import com.example.ocr.OcrResultActivity
 import com.example.ocr.OcrSessionPayload
 import com.example.overlay.OverlayController
+import com.example.record.RecordOverlayController
+import com.example.record.RecordPermissionActivity
+import com.example.record.RecordRequest
 import com.example.storage.ImageCropStorage
 import com.example.translate.TranslationPreferences
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +55,7 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
     private var pendingCaptureJob: Job? = null
     private var overlayController: OverlayController? = null
     private var liveController: LiveTranslationController? = null
+    private var recordOverlayController: RecordOverlayController? = null
     private var screenOffReceiverRegistered = false
 
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -69,6 +73,7 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
             onSaveRequested = ::handleSaveCrop,
             onExtractTextRequested = ::handleExtractText,
             onStartLiveRequested = ::handleStartLive,
+            onStartRecordRequested = ::handleStartRecord,
             onOverlayClosed = ::handleOverlayClosed,
         )
         liveController = LiveTranslationController(
@@ -77,6 +82,7 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
             captureScreenshotBitmap = ::captureSingleScreenshotBitmap,
             onStopped = ::handleLiveStopped,
         )
+        recordOverlayController = RecordOverlayController(this)
         CaptureSessionBridge.attachService(this)
     }
 
@@ -268,6 +274,59 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun handleStartRecord(
+        cropRect: Rect,
+        viewRect: RectF,
+        viewWidth: Int,
+        viewHeight: Int,
+        sourceWidth: Int,
+        sourceHeight: Int,
+    ) {
+        val request = RecordRequest(
+            cropRect = cropRect,
+            viewRect = viewRect,
+            viewWidth = viewWidth,
+            viewHeight = viewHeight,
+            sourceWidth = sourceWidth,
+            sourceHeight = sourceHeight,
+            orientation = resources.configuration.orientation,
+            densityDpi = resources.displayMetrics.densityDpi,
+        )
+        val intent = RecordPermissionActivity.createIntent(applicationContext, request)
+        runCatching { startActivity(intent) }
+    }
+
+    fun showRecordCountdown(
+        viewRect: RectF,
+        viewWidth: Int,
+        viewHeight: Int,
+        secondsLeft: Int,
+    ) {
+        recordOverlayController?.showCountdown(viewRect, viewWidth, viewHeight, secondsLeft)
+    }
+
+    fun showRecordOverlay(
+        viewRect: RectF,
+        viewWidth: Int,
+        viewHeight: Int,
+        onStopRequested: () -> Unit,
+    ) {
+        recordOverlayController?.showRecordingControls(
+            selectionViewRect = viewRect,
+            viewportWidth = viewWidth,
+            viewportHeight = viewHeight,
+            onStopRequested = onStopRequested,
+        )
+    }
+
+    fun updateRecordDuration(formattedDuration: String) {
+        recordOverlayController?.updateDuration(formattedDuration)
+    }
+
+    fun dismissRecordOverlay() {
+        recordOverlayController?.dismiss()
+    }
+
     fun stopLiveMode(showStoppedToast: Boolean = false) {
         val live = liveController
         val wasActive = live?.isActive == true
@@ -328,6 +387,7 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         pendingCaptureJob?.cancel()
         pendingCaptureJob = null
         liveController?.stop(notify = false)
+        recordOverlayController?.dismiss()
         unregisterScreenOffReceiver()
         CaptureSessionBridge.setLiveActive(false)
         overlayController?.dismissImmediately()

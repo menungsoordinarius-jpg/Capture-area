@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -40,6 +45,21 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@style/Theme.TangkapArea.TransparentNoAnim" />
+
+        <!-- Activity transparan untuk meminta izin audio & MediaProjection rekam area -->
+        <activity
+            android:name=".record.RecordPermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.TangkapArea.TransparentNoAnim" />
+
+        <!-- Layanan latar depan untuk merekam area layar terpilih dengan MediaProjection -->
+        <service
+            android:name=".record.ScreenRecordService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <!-- Layanan Aksesibilitas untuk menutup panel notifikasi, mengambil screenshot, dan menampilkan overlay -->
         <service

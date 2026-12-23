@@ -7,6 +7,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.example.MainActivity
 import com.example.R
+import com.example.record.RecordSessionState
 import com.example.service.CaptureSessionBridge
 
 /**
@@ -29,6 +30,13 @@ class CaptureTileService : TileService() {
             return
         }
 
+        // Menekan tile saat merekam akan menghentikan rekaman
+        if (RecordSessionState.isRecording.value) {
+            RecordSessionState.stopRecording()
+            refreshTileState()
+            return
+        }
+
         // Menekan tile saat mode Live aktif akan menghentikannya
         if (CaptureSessionBridge.isLiveActive.value) {
             CaptureSessionBridge.stopLive()
@@ -45,11 +53,13 @@ class CaptureTileService : TileService() {
         val tile = qsTile ?: return
         val enabled = CaptureSessionBridge.isServiceEnabled(this)
         val liveActive = CaptureSessionBridge.isLiveActive.value
+        val recordingActive = RecordSessionState.isRecording.value
         tile.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = getString(R.string.qs_tile_label)
         tile.subtitle = getString(
             when {
                 !enabled -> R.string.qs_tile_subtitle_inactive
+                recordingActive -> R.string.qs_tile_subtitle_recording
                 liveActive -> R.string.qs_tile_subtitle_live
                 else -> R.string.qs_tile_subtitle_ready
             },

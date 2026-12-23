@@ -24,6 +24,7 @@ import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
@@ -46,6 +47,7 @@ class LensSelectionOverlayView(
     private val onSave: (cropRect: Rect, finishSaving: (Boolean) -> Unit) -> Unit,
     private val onExtractText: (cropRect: Rect, finishProcessing: () -> Unit) -> Unit,
     private val onStartLive: (cropRect: Rect, viewRect: RectF, viewWidth: Int, viewHeight: Int) -> Unit,
+    private val onStartRecord: (cropRect: Rect, viewRect: RectF, viewWidth: Int, viewHeight: Int, sourceWidth: Int, sourceHeight: Int) -> Unit,
     private val onCancel: () -> Unit,
 ) : FrameLayout(context) {
 
@@ -163,9 +165,10 @@ class LensSelectionOverlayView(
         textAlign = Paint.Align.CENTER
     }
 
-    // Komponen UI mengambang (petunjuk + bar aksi Batal/Live/Ambil Teks/Simpan)
+    // Komponen UI mengambang (petunjuk + bar aksi Batal/Rekam/Live/Ambil Teks/Simpan)
     private val hintPill: TextView
-    private val actionBar: LinearLayout
+    private val actionBar: HorizontalScrollView
+    private val recordButton: TextView
     private val liveButton: TextView
     private val ocrButton: TextView
     private val saveButton: TextView
@@ -180,6 +183,7 @@ class LensSelectionOverlayView(
         hintPill = buildHintPill()
         actionBar = buildActionBar()
         cancelButton = actionBar.findViewWithTag(TAG_CANCEL_BTN)
+        recordButton = actionBar.findViewWithTag(TAG_RECORD_BTN)
         liveButton = actionBar.findViewWithTag(TAG_LIVE_BTN)
         ocrButton = actionBar.findViewWithTag(TAG_OCR_BTN)
         saveButton = actionBar.findViewWithTag(TAG_SAVE_BTN)
@@ -715,7 +719,17 @@ class LensSelectionOverlayView(
         }
     }
 
-    private fun buildActionBar(): LinearLayout {
+    private fun buildActionBar(): HorizontalScrollView {
+        val scroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                marginStart = dpInt(8f)
+                marginEnd = dpInt(8f)
+            }
+        }
+
         val bar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -727,9 +741,7 @@ class LensSelectionOverlayView(
                 setStroke(dpInt(1f), Color.argb(95, 255, 255, 255))
             }
             elevation = dp(10f)
-            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            }
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         }
 
         val cancel = TextView(context).apply {
@@ -835,11 +847,40 @@ class LensSelectionOverlayView(
             }
         }
 
+        val record = TextView(context).apply {
+            tag = TAG_RECORD_BTN
+            text = context.getString(R.string.overlay_action_record)
+            setTextColor(Color.rgb(254, 202, 202))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create(sansTypeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minHeight = dpInt(48f)
+            minWidth = dpInt(64f)
+            setPadding(dpInt(12f), dpInt(8f), dpInt(12f), dpInt(8f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999f)
+                setColor(Color.argb(56, 239, 68, 68))
+                setStroke(dpInt(1f), Color.argb(160, 239, 68, 68))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = dpInt(5f)
+            }
+            setOnClickListener {
+                triggerRecord()
+            }
+        }
+
         bar.addView(cancel)
+        bar.addView(record)
         bar.addView(live)
         bar.addView(ocr)
         bar.addView(save)
-        return bar
+        scroll.addView(bar)
+        return scroll
     }
 
     private fun triggerSave() {
@@ -860,6 +901,7 @@ class LensSelectionOverlayView(
 
         isSaving = true
         saveButton.isEnabled = false
+        recordButton.isEnabled = false
         liveButton.isEnabled = false
         ocrButton.isEnabled = false
         cancelButton.isEnabled = false
@@ -869,6 +911,27 @@ class LensSelectionOverlayView(
         onSave(cropRect) {
             isSaving = false
         }
+    }
+
+    private fun triggerRecord() {
+        if (isSaving || !hasSelection) return
+        val bmp = screenshot ?: return
+        if (bmp.isRecycled) return
+
+        val cropRect = CoordinateMapper.mapViewRectToBitmapRect(
+            viewRect = selectionRect,
+            viewWidth = width,
+            viewHeight = height,
+            bitmapWidth = bmp.width,
+            bitmapHeight = bmp.height,
+        )
+        if (cropRect.width() < 16 || cropRect.height() < 16) {
+            return
+        }
+
+        isSaving = true
+        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        onStartRecord(cropRect, RectF(selectionRect), width, height, bmp.width, bmp.height)
     }
 
     private fun triggerLive() {
@@ -910,6 +973,7 @@ class LensSelectionOverlayView(
 
         isSaving = true
         saveButton.isEnabled = false
+        recordButton.isEnabled = false
         liveButton.isEnabled = false
         ocrButton.isEnabled = false
         cancelButton.isEnabled = false
@@ -923,6 +987,7 @@ class LensSelectionOverlayView(
 
     private fun updateActionBarVisibility() {
         val showActions = hasSelection && selectionRect.width() >= dp(16f) && selectionRect.height() >= dp(16f)
+        recordButton.visibility = if (showActions) View.VISIBLE else View.GONE
         liveButton.visibility = if (showActions) View.VISIBLE else View.GONE
         ocrButton.visibility = if (showActions) View.VISIBLE else View.GONE
         saveButton.visibility = if (showActions) View.VISIBLE else View.GONE
@@ -959,6 +1024,7 @@ class LensSelectionOverlayView(
 
     companion object {
         private const val TAG_CANCEL_BTN = "btn_cancel"
+        private const val TAG_RECORD_BTN = "btn_record"
         private const val TAG_LIVE_BTN = "btn_live"
         private const val TAG_OCR_BTN = "btn_ocr"
         private const val TAG_SAVE_BTN = "btn_save"

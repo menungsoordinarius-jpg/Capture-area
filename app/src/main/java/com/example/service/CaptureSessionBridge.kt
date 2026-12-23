@@ -2,6 +2,7 @@ package com.example.service
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.RectF
 import android.provider.Settings
 import android.text.TextUtils
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,5 +97,31 @@ object CaptureSessionBridge {
         val service = serviceRef?.get() ?: return false
         service.stopLiveMode(showStoppedToast = true)
         return true
+    }
+
+    fun showRecordCountdown(
+        viewRect: RectF,
+        viewWidth: Int,
+        viewHeight: Int,
+        secondsLeft: Int,
+    ) {
+        serviceRef?.get()?.showRecordCountdown(viewRect, viewWidth, viewHeight, secondsLeft)
+    }
+
+    fun showRecordOverlay(
+        viewRect: RectF,
+        viewWidth: Int,
+        viewHeight: Int,
+        onStopRequested: () -> Unit,
+    ) {
+        serviceRef?.get()?.showRecordOverlay(viewRect, viewWidth, viewHeight, onStopRequested)
+    }
+
+    fun updateRecordDuration(formattedDuration: String) {
+        serviceRef?.get()?.updateRecordDuration(formattedDuration)
+    }
+
+    fun dismissRecordOverlay() {
+        serviceRef?.get()?.dismissRecordOverlay()
     }
 }

@@ -121,4 +121,27 @@
     <string name="live_stopped_toast">Mode Live dihentikan</string>
     <string name="live_stopped_orientation_toast">Mode Live dihentikan karena orientasi berubah</string>
     <string name="qs_tile_subtitle_live">Live aktif • Ketuk stop</string>
+
+    <!-- Rekam Area Layar -->
+    <string name="overlay_action_record">Rekam</string>
+    <string name="qs_tile_subtitle_recording">Merekam • Ketuk stop</string>
+    <string name="record_dialog_title">Rekam Area Layar</string>
+    <string name="record_dialog_message">Pilih apakah suara internal perangkat ikut direkam. Jika izin audio ditolak, video tetap direkam tanpa suara.</string>
+    <string name="record_option_with_audio">Dengan suara</string>
+    <string name="record_option_no_audio">Tanpa suara</string>
+    <string name="record_action_cancel">Batal</string>
+    <string name="record_action_stop">Stop</string>
+    <string name="record_notification_channel_name">Rekaman Area Layar</string>
+    <string name="record_notification_title">Merekam area layar</string>
+    <string name="record_notification_countdown">Mulai merekam dalam %1$d detik…</string>
+    <string name="record_notification_text">Durasi %1$s • Ketuk Stop untuk menyimpan</string>
+    <string name="record_audio_denied_fallback">Izin audio ditolak — merekam video tanpa suara.</string>
+    <string name="record_permission_cancelled">Izin rekam layar dibatalkan.</string>
+    <string name="record_selection_too_small">Area rekaman terlalu kecil.</string>
+    <string name="record_saved_toast">Rekaman disimpan ke Movies/TangkapArea (%1$s)</string>
+    <string name="record_failed_toast">Gagal merekam area layar.</string>
+    <string name="record_stopped_orientation_toast">Rekaman dihentikan karena orientasi berubah.</string>
+    <string name="record_stopped_revoked_toast">Rekaman dihentikan karena izin layar dicabut.</string>
+    <string name="record_stopped_screen_off_toast">Rekaman dihentikan karena layar dimatikan.</string>
+    <string name="record_busy_toast">Rekaman layar sedang berjalan…</string>
 </resources>
