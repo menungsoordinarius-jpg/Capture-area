@@ -237,16 +237,21 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         onComplete: () -> Unit,
     ) {
         serviceScope.launch {
-            val imageMode = TranslationPreferences(applicationContext).getImageMode()
+            val prefs = TranslationPreferences(applicationContext)
+            val imageMode = prefs.getImageMode()
+            val sourceScript = prefs.getOcrSourceScript()
             val output = OcrRecognizer.recognizeFromCropWithPreview(
                 sourceBitmap = fullBitmap,
                 cropRect = cropRect,
                 imageMode = imageMode,
+                sourceScript = sourceScript,
+                context = applicationContext,
             )
             onComplete()
             val payload = OcrSessionPayload(
                 result = output.result,
                 imageMode = output.imageMode,
+                sourceScript = output.sourceScript,
                 rawCropBitmap = output.rawCropPreview,
                 processedPreviewBitmap = output.processedPreview,
                 upscaleFactor = output.upscaleFactor,

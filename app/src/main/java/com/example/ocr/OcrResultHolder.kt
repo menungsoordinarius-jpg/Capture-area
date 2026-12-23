@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicReference
 data class OcrSessionPayload(
     val result: OcrResult,
     val imageMode: OcrImageMode = OcrImageMode.NORMAL,
+    val sourceScript: OcrSourceScript = OcrSourceScript.AUTO,
     val rawCropBitmap: Bitmap? = null,
     val processedPreviewBitmap: Bitmap? = null,
     val upscaleFactor: Int = 1,

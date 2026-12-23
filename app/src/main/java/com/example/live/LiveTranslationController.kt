@@ -4,10 +4,16 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.SystemClock
 import com.example.R
 import com.example.ocr.OcrRecognizer
 import com.example.ocr.OcrResult
+import com.example.translate.GeminiErrorKind
+import com.example.translate.GeminiTranslateResult
+import com.example.translate.GeminiTranslator
+import com.example.translate.LiveOnlineThrottle
 import com.example.translate.OnDeviceTranslator
+import com.example.translate.TranslationEngineMode
 import com.example.translate.TranslationPreferences
 import com.example.translate.TranslationUiState
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +27,8 @@ import kotlinx.coroutines.launch
  * - Mengambil screenshot tiap ~1 detik setelah proses sebelumnya selesai.
  * - Memakai ulang OcrRecognizer dan OnDeviceTranslator.
  * - Menerjemahkan hanya jika teks OCR berubah; mengosongkan jika teks hilang.
+ * - Mode online (Gemini): simpan cache LRU dan batasi maksimal 1 permintaan per 5 detik.
+ *   Jika kuota habis (429) atau internet mati, tampilkan pesan dan beralih ke offline jika model ada.
  * - Membebaskan bitmap layar penuh segera setelah setiap putaran OCR selesai.
  */
 class LiveTranslationController(
@@ -36,6 +44,7 @@ class LiveTranslationController(
         onClose = { stop() },
     )
     private val preferences = TranslationPreferences(service)
+    private val onlineThrottle = LiveOnlineThrottle()
 
     private var translator: OnDeviceTranslator? = null
     private var loopJob: Job? = null
@@ -65,6 +74,7 @@ class LiveTranslationController(
         isPaused = false
         lastOcrText = ""
         lastDisplayedText = ""
+        onlineThrottle.clear()
         translator = OnDeviceTranslator()
 
         overlay.show(
@@ -105,6 +115,7 @@ class LiveTranslationController(
         isPaused = false
         lastOcrText = ""
         lastDisplayedText = ""
+        onlineThrottle.clear()
 
         overlay.dismiss()
         runCatching { translator?.close() }
@@ -124,6 +135,8 @@ class LiveTranslationController(
                 sourceBitmap = fullBitmap,
                 cropRect = cropRect,
                 imageMode = preferences.getImageMode(),
+                sourceScript = preferences.getOcrSourceScript(),
+                context = service.applicationContext,
             )
         } finally {
             // Selalu bebaskan bitmap layar penuh begitu OCR selesai pada putaran ini
@@ -158,12 +171,23 @@ class LiveTranslationController(
 
                 // Lewati terjemahan jika teks OCR sama persis dengan putaran sebelumnya
                 if (normalized == lastOcrText) return
-                lastOcrText = normalized
 
                 val sourceLang = preferences.getSourceLanguage()
                 val targetLang = preferences.getTargetLanguage()
+                val engineMode = preferences.getTranslationEngineMode()
                 val currentTranslator = translator ?: return
 
+                if (engineMode == TranslationEngineMode.ONLINE) {
+                    handleOnlineTranslationCycle(
+                        normalized = normalized,
+                        sourceLang = sourceLang,
+                        targetLang = targetLang,
+                        currentTranslator = currentTranslator,
+                    )
+                    return
+                }
+
+                lastOcrText = normalized
                 val state = currentTranslator.translate(
                     text = normalized,
                     sourceSelectionCode = sourceLang,
@@ -179,30 +203,131 @@ class LiveTranslationController(
 
                 if (isPaused || loopJob == null || !overlay.isShowing) return
 
-                when (state) {
-                    is TranslationUiState.Success -> {
-                        lastDisplayedText = state.translatedText
-                        overlay.updateSubtitle(state.translatedText)
-                    }
-
-                    is TranslationUiState.DetectionFailed -> {
-                        lastDisplayedText = ""
-                        overlay.updateSubtitle(service.getString(R.string.live_status_detect_failed))
-                    }
-
-                    is TranslationUiState.DownloadFailed -> {
-                        lastDisplayedText = ""
-                        overlay.updateSubtitle(service.getString(R.string.live_status_download_failed))
-                    }
-
-                    is TranslationUiState.Failed -> {
-                        lastDisplayedText = ""
-                        overlay.updateSubtitle(service.getString(R.string.live_status_error))
-                    }
-
-                    else -> Unit
-                }
+                applyTranslationUiState(state)
             }
+        }
+    }
+
+    private suspend fun handleOnlineTranslationCycle(
+        normalized: String,
+        sourceLang: String,
+        targetLang: String,
+        currentTranslator: OnDeviceTranslator,
+    ) {
+        val cacheKey = onlineThrottle.buildKey(sourceLang, targetLang, normalized)
+        val cached = onlineThrottle.getCached(cacheKey)
+        if (cached != null) {
+            lastOcrText = normalized
+            lastDisplayedText = cached
+            overlay.updateSubtitle(cached)
+            return
+        }
+
+        val nowMs = SystemClock.elapsedRealtime()
+        if (!onlineThrottle.canSendNow(nowMs)) {
+            // Jangan perbarui lastOcrText agar teks baru ini tetap diproses setelah jeda 5 detik selesai
+            if (lastDisplayedText.isBlank()) {
+                overlay.updateSubtitle(service.getString(R.string.live_status_online_wait))
+            }
+            return
+        }
+
+        onlineThrottle.recordRequestSent(nowMs)
+        lastOcrText = normalized
+
+        val apiKey = preferences.getGeminiApiKey()
+        val model = preferences.getGeminiModel()
+        val result = GeminiTranslator.translate(
+            context = service.applicationContext,
+            text = normalized,
+            sourceCode = sourceLang,
+            targetCode = targetLang,
+            apiKey = apiKey,
+            model = model,
+        )
+
+        if (isPaused || loopJob == null || !overlay.isShowing) return
+
+        when (result) {
+            is GeminiTranslateResult.Success -> {
+                onlineThrottle.putCached(cacheKey, result.translatedText)
+                lastDisplayedText = result.translatedText
+                overlay.updateSubtitle(result.translatedText)
+            }
+
+            is GeminiTranslateResult.Error -> {
+                val canFallbackOffline =
+                    result.kind == GeminiErrorKind.QUOTA_EXCEEDED ||
+                        result.kind == GeminiErrorKind.NO_INTERNET
+                if (canFallbackOffline) {
+                    val notice = if (result.kind == GeminiErrorKind.QUOTA_EXCEEDED) {
+                        service.getString(R.string.translate_fallback_quota_note)
+                    } else {
+                        service.getString(R.string.translate_fallback_offline_note)
+                    }
+                    val offlineFallback = currentTranslator.translateOfflineIfModelAvailable(
+                        text = normalized,
+                        sourceSelectionCode = sourceLang,
+                        targetCode = targetLang,
+                        fallbackNote = notice,
+                    )
+                    if (isPaused || loopJob == null || !overlay.isShowing) return
+                    if (offlineFallback != null) {
+                        val combined = "$notice\n${offlineFallback.translatedText}"
+                        lastDisplayedText = combined
+                        overlay.updateSubtitle(combined)
+                        return
+                    }
+                }
+
+                val errorMsg = when (result.kind) {
+                    GeminiErrorKind.MISSING_API_KEY ->
+                        service.getString(R.string.translate_error_missing_api_key)
+
+                    GeminiErrorKind.QUOTA_EXCEEDED ->
+                        service.getString(R.string.translate_error_quota_429)
+
+                    GeminiErrorKind.NO_INTERNET ->
+                        service.getString(R.string.translate_error_no_internet)
+
+                    GeminiErrorKind.AUTH_ERROR ->
+                        service.getString(R.string.translate_error_auth)
+
+                    GeminiErrorKind.MODEL_NOT_FOUND ->
+                        service.getString(R.string.translate_error_model_not_found, model)
+
+                    GeminiErrorKind.API_ERROR ->
+                        service.getString(R.string.live_status_error)
+                }
+                lastDisplayedText = ""
+                overlay.updateSubtitle(errorMsg)
+            }
+        }
+    }
+
+    private fun applyTranslationUiState(state: TranslationUiState) {
+        when (state) {
+            is TranslationUiState.Success -> {
+                lastDisplayedText = state.translatedText
+                overlay.updateSubtitle(state.translatedText)
+            }
+
+            is TranslationUiState.DetectionFailed -> {
+                lastDisplayedText = ""
+                overlay.updateSubtitle(service.getString(R.string.live_status_detect_failed))
+            }
+
+            is TranslationUiState.DownloadFailed -> {
+                lastDisplayedText = ""
+                overlay.updateSubtitle(service.getString(R.string.live_status_download_failed))
+            }
+
+            is TranslationUiState.Failed -> {
+                lastDisplayedText = ""
+                overlay.updateSubtitle(service.getString(R.string.live_status_error))
+            }
+
+            else -> Unit
         }
     }
 

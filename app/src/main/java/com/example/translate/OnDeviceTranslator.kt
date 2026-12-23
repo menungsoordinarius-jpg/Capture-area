@@ -23,6 +23,7 @@ sealed class TranslationUiState {
         val targetCode: String,
         val wasAutoDetected: Boolean,
         val sameLanguageFallback: Boolean = false,
+        val fallbackNote: String? = null,
     ) : TranslationUiState()
 
     data class DetectionFailed(val unsupportedLanguageName: String? = null) : TranslationUiState()
@@ -144,6 +145,61 @@ class OnDeviceTranslator {
         } catch (t: Throwable) {
             TranslationUiState.Failed(t.message)
         }
+    }
+
+    /**
+     * Menerjemahkan secara offline HANYA jika model bahasa sudah tersedia di perangkat,
+     * tanpa memulai unduhan model baru (dipakai saat fallback dari Gemini 429 / offline).
+     */
+    suspend fun translateOfflineIfModelAvailable(
+        text: String,
+        sourceSelectionCode: String,
+        targetCode: String,
+        fallbackNote: String? = null,
+    ): TranslationUiState.Success? {
+        if (text.isBlank()) return null
+
+        val wasAutoDetected = sourceSelectionCode == TranslationLanguageCatalog.AUTO_DETECT_CODE
+        val resolvedSource = if (wasAutoDetected) {
+            val detected = detectLanguageCode(text)
+            if (detected.isEmpty() || !TranslationLanguageCatalog.isTranslateSupported(detected)) {
+                return null
+            }
+            detected
+        } else {
+            sourceSelectionCode
+        }
+
+        if (resolvedSource == targetCode) {
+            return TranslationUiState.Success(
+                translatedText = text,
+                resolvedSourceCode = resolvedSource,
+                targetCode = targetCode,
+                wasAutoDetected = wasAutoDetected,
+                sameLanguageFallback = true,
+                fallbackNote = fallbackNote,
+            )
+        }
+
+        val sourceMlKit = TranslateLanguage.fromLanguageTag(resolvedSource) ?: return null
+        val targetMlKit = TranslateLanguage.fromLanguageTag(targetCode) ?: return null
+        val missing = findMissingModelLabels(sourceMlKit, targetMlKit)
+        if (missing.isNotEmpty()) return null
+
+        val translator = getOrCreateTranslator(sourceMlKit, targetMlKit)
+        return runCatching {
+            val translatedText = ParagraphTranslationHelper.translatePreservingLayout(text) { paragraph ->
+                awaitTranslateText(translator, paragraph)
+            }
+            TranslationUiState.Success(
+                translatedText = translatedText,
+                resolvedSourceCode = resolvedSource,
+                targetCode = targetCode,
+                wasAutoDetected = wasAutoDetected,
+                sameLanguageFallback = false,
+                fallbackNote = fallbackNote,
+            )
+        }.getOrNull()
     }
 
     fun close() {

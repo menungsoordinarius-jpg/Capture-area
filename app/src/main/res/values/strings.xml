@@ -144,4 +144,37 @@
     <string name="record_stopped_revoked_toast">Rekaman dihentikan karena izin layar dicabut.</string>
     <string name="record_stopped_screen_off_toast">Rekaman dihentikan karena layar dimatikan.</string>
     <string name="record_busy_toast">Rekaman layar sedang berjalan…</string>
+
+    <!-- Huruf Sumber OCR -->
+    <string name="ocr_script_label">Huruf sumber</string>
+    <string name="ocr_script_auto">Otomatis</string>
+    <string name="ocr_script_latin">Latin</string>
+    <string name="ocr_script_chinese">Chinese</string>
+    <string name="ocr_script_japanese">Jepang</string>
+    <string name="ocr_script_korean">Korea</string>
+    <string name="ocr_script_arabic">Arab</string>
+
+    <!-- Pengaturan Terjemahan Online (Gemini) -->
+    <string name="translate_settings_section_title">Pengaturan Terjemahan</string>
+    <string name="translate_mode_offline">Offline (ML Kit)</string>
+    <string name="translate_mode_online">Online (Gemini)</string>
+    <string name="translate_mode_offline_short">Offline</string>
+    <string name="translate_mode_online_short">Online</string>
+    <string name="translate_api_key_label">API Key Gemini</string>
+    <string name="translate_api_key_placeholder">Masukkan API key pribadi Anda</string>
+    <string name="translate_api_key_helper">Disimpan terenkripsi di perangkat menggunakan Android Keystore.</string>
+    <string name="translate_model_label">Nama model Gemini</string>
+    <string name="translate_test_connection">Tes koneksi</string>
+    <string name="translate_testing_connection">Menguji…</string>
+    <string name="translate_test_success">Koneksi berhasil (%1$s).</string>
+    <string name="translate_error_missing_api_key">API key Gemini belum diisi di Pengaturan Terjemahan.</string>
+    <string name="translate_error_quota_429">Kuota Gemini habis (429).</string>
+    <string name="translate_error_no_internet">Tidak ada koneksi internet.</string>
+    <string name="translate_error_auth">API key tidak valid atau ditolak.</string>
+    <string name="translate_error_model_not_found">Model \"%1$s\" tidak ditemukan.</string>
+    <string name="translate_status_online">Menerjemahkan lewat Gemini…</string>
+    <string name="translate_fallback_quota_note">Kuota Gemini habis (429) — dialihkan ke offline.</string>
+    <string name="translate_fallback_offline_note">Tidak ada internet — dialihkan ke offline.</string>
+    <string name="live_status_online_wait">Menunggu batas 5 detik…</string>
+    <string name="cd_toggle_api_key_visibility">Tampilkan atau sembunyikan API key</string>
 </resources>

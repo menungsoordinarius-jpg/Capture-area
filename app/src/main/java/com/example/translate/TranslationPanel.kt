@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,10 +66,12 @@ import com.example.ui.theme.Roboto
  */
 @Composable
 fun TranslationPanel(
+    engineMode: TranslationEngineMode,
     sourceCode: String,
     targetCode: String,
     state: TranslationUiState,
     maxTextHeight: Dp,
+    onEngineModeSelected: (TranslationEngineMode) -> Unit,
     onSourceSelected: (String) -> Unit,
     onTargetSelected: (String) -> Unit,
     onSwapLanguages: () -> Unit,
@@ -76,6 +79,9 @@ fun TranslationPanel(
     onCopyError: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val sourceOptions = remember(engineMode) { TranslationLanguageCatalog.sourceLanguagesFor(engineMode) }
+    val targetOptions = remember(engineMode) { TranslationLanguageCatalog.targetLanguagesFor(engineMode) }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -119,6 +125,35 @@ fun TranslationPanel(
             }
         }
 
+        // Pilihan mesin terjemahan ringkas: Offline (ML Kit) / Online (Gemini)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = engineMode == TranslationEngineMode.OFFLINE,
+                onClick = { onEngineModeSelected(TranslationEngineMode.OFFLINE) },
+                label = {
+                    Text(
+                        text = stringResource(R.string.translate_mode_offline_short),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                },
+                modifier = Modifier.testTag("translate_engine_offline_chip"),
+            )
+            FilterChip(
+                selected = engineMode == TranslationEngineMode.ONLINE,
+                onClick = { onEngineModeSelected(TranslationEngineMode.ONLINE) },
+                label = {
+                    Text(
+                        text = stringResource(R.string.translate_mode_online_short),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                },
+                modifier = Modifier.testTag("translate_engine_online_chip"),
+            )
+        }
+
         // Pemilih bahasa sumber -> tukar -> bahasa tujuan
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -128,7 +163,7 @@ fun TranslationPanel(
             LanguageDropdownChip(
                 labelPrefix = stringResource(R.string.translate_source_label),
                 selectedCode = sourceCode,
-                options = TranslationLanguageCatalog.sourceLanguages,
+                options = sourceOptions,
                 onSelected = onSourceSelected,
                 testTag = "translate_source_selector",
                 modifier = Modifier.weight(1f),
@@ -149,7 +184,7 @@ fun TranslationPanel(
             LanguageDropdownChip(
                 labelPrefix = stringResource(R.string.translate_target_label),
                 selectedCode = targetCode,
-                options = TranslationLanguageCatalog.targetLanguages,
+                options = targetOptions,
                 onSelected = onTargetSelected,
                 testTag = "translate_target_selector",
                 modifier = Modifier.weight(1f),
@@ -201,8 +236,13 @@ fun TranslationPanel(
                 }
 
                 is TranslationUiState.Translating -> {
+                    val translatingRes = if (engineMode == TranslationEngineMode.ONLINE) {
+                        R.string.translate_status_online
+                    } else {
+                        R.string.translate_status_translating
+                    }
                     TranslationProgressBox(
-                        message = stringResource(R.string.translate_status_translating),
+                        message = stringResource(translatingRes),
                     )
                 }
 
@@ -211,6 +251,30 @@ fun TranslationPanel(
                     val hScroll = rememberScrollState()
 
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        if (!state.fallbackNote.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.WarningAmber,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = state.fallbackNote,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.testTag("translation_fallback_note"),
+                                )
+                            }
+                        }
+
                         if (state.sameLanguageFallback) {
                             Row(
                                 modifier = Modifier
@@ -289,8 +353,10 @@ fun TranslationPanel(
                 }
 
                 is TranslationUiState.Failed -> {
+                    val errorMsg = state.message?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.translate_error_failed)
                     TranslationMessageBox(
-                        message = stringResource(R.string.translate_error_failed),
+                        message = errorMsg,
                         showRetry = true,
                         onRetry = onRetry,
                     )

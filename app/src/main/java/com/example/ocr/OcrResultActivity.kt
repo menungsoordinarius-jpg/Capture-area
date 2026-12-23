@@ -83,8 +83,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.R
+import com.example.translate.GeminiErrorKind
+import com.example.translate.GeminiTranslateResult
+import com.example.translate.GeminiTranslator
 import com.example.translate.ModelDownloadState
 import com.example.translate.OnDeviceTranslator
+import com.example.translate.TranslationEngineMode
 import com.example.translate.TranslationLanguageCatalog
 import com.example.translate.TranslationModelDownloadManager
 import com.example.translate.TranslationPanel
@@ -104,12 +108,14 @@ class OcrResultActivity : ComponentActivity() {
 
     private var currentResult by mutableStateOf<OcrResult>(OcrResult.Empty)
     private var selectedImageMode by mutableStateOf(OcrImageMode.NORMAL)
+    private var selectedSourceScript by mutableStateOf(OcrSourceScript.AUTO)
     private var processedPreviewBitmap by mutableStateOf<Bitmap?>(null)
     private var upscaleFactor by mutableStateOf(1)
     private var isReprocessingOcr by mutableStateOf(false)
     private var rawCropBitmap: Bitmap? = null
     private var showTranslationPanel by mutableStateOf(false)
     private var translationState by mutableStateOf<TranslationUiState>(TranslationUiState.Idle)
+    private var engineMode by mutableStateOf(TranslationEngineMode.OFFLINE)
     private var sourceLanguageCode by mutableStateOf(TranslationLanguageCatalog.AUTO_DETECT_CODE)
     private var targetLanguageCode by mutableStateOf("id")
 
@@ -124,8 +130,10 @@ class OcrResultActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         preferences = TranslationPreferences(this)
+        engineMode = preferences.getTranslationEngineMode()
         sourceLanguageCode = preferences.getSourceLanguage()
         targetLanguageCode = preferences.getTargetLanguage()
+        selectedSourceScript = preferences.getOcrSourceScript()
         applyIncomingPayload(resolvePayload(intent))
         syncWithModelDownloadState()
         observeModelDownloadState()
@@ -135,14 +143,18 @@ class OcrResultActivity : ComponentActivity() {
                 OcrResultDialogContent(
                     result = currentResult,
                     selectedImageMode = selectedImageMode,
+                    selectedSourceScript = selectedSourceScript,
                     processedPreview = processedPreviewBitmap,
                     upscaleFactor = upscaleFactor,
                     isReprocessing = isReprocessingOcr,
                     showTranslationPanel = showTranslationPanel,
+                    engineMode = engineMode,
                     translationState = translationState,
                     sourceCode = sourceLanguageCode,
                     targetCode = targetLanguageCode,
                     onImageModeSelected = ::handleImageModeSelected,
+                    onSourceScriptSelected = ::handleSourceScriptSelected,
+                    onEngineModeSelected = ::handleEngineModeSelected,
                     onTranslateClick = {
                         showTranslationPanel = true
                         startTranslation()
@@ -208,6 +220,7 @@ class OcrResultActivity : ComponentActivity() {
 
         currentResult = payload.result
         selectedImageMode = payload.imageMode
+        selectedSourceScript = payload.sourceScript
         rawCropBitmap = payload.rawCropBitmap
         processedPreviewBitmap = payload.processedPreviewBitmap
         upscaleFactor = payload.upscaleFactor
@@ -222,7 +235,37 @@ class OcrResultActivity : ComponentActivity() {
         if (mode == selectedImageMode && !isReprocessingOcr) return
         selectedImageMode = mode
         preferences.setImageMode(mode)
+        reprocessOcr(mode = mode, script = selectedSourceScript)
+    }
 
+    private fun handleSourceScriptSelected(script: OcrSourceScript) {
+        if (script == selectedSourceScript && !isReprocessingOcr) return
+        selectedSourceScript = script
+        preferences.setOcrSourceScript(script)
+        reprocessOcr(mode = selectedImageMode, script = script)
+    }
+
+    private fun handleEngineModeSelected(mode: TranslationEngineMode) {
+        if (mode == engineMode) return
+        engineMode = mode
+        preferences.setTranslationEngineMode(mode)
+        if (mode == TranslationEngineMode.OFFLINE &&
+            !TranslationLanguageCatalog.isTranslateSupported(targetLanguageCode)
+        ) {
+            targetLanguageCode = "id"
+            preferences.setTargetLanguage(targetLanguageCode)
+        }
+        if (mode == TranslationEngineMode.OFFLINE &&
+            sourceLanguageCode != TranslationLanguageCatalog.AUTO_DETECT_CODE &&
+            !TranslationLanguageCatalog.isTranslateSupported(sourceLanguageCode)
+        ) {
+            sourceLanguageCode = TranslationLanguageCatalog.AUTO_DETECT_CODE
+            preferences.setSourceLanguage(sourceLanguageCode)
+        }
+        if (showTranslationPanel) startTranslation()
+    }
+
+    private fun reprocessOcr(mode: OcrImageMode, script: OcrSourceScript) {
         val raw = rawCropBitmap
         if (raw == null || raw.isRecycled) return
 
@@ -232,8 +275,10 @@ class OcrResultActivity : ComponentActivity() {
             val output = OcrRecognizer.recognizeFromBitmapWithPreview(
                 rawBitmap = raw,
                 imageMode = mode,
+                sourceScript = script,
+                context = applicationContext,
             )
-            if (mode != selectedImageMode) {
+            if (mode != selectedImageMode || script != selectedSourceScript) {
                 recycleBitmapSafely(output.processedPreview)
                 return@launch
             }
@@ -273,6 +318,7 @@ class OcrResultActivity : ComponentActivity() {
 
     private fun syncWithModelDownloadState() {
         if (currentResult !is OcrResult.Success) return
+        if (engineMode == TranslationEngineMode.ONLINE) return
         when (val state = TranslationModelDownloadManager.downloadState.value) {
             is ModelDownloadState.Downloading -> {
                 showTranslationPanel = true
@@ -330,6 +376,11 @@ class OcrResultActivity : ComponentActivity() {
     private fun startTranslation() {
         val text = (currentResult as? OcrResult.Success)?.text ?: return
 
+        if (engineMode == TranslationEngineMode.ONLINE) {
+            startOnlineTranslation(text)
+            return
+        }
+
         // Jika masih ada unduhan model yang berjalan di scope aplikasi, cukup
         // tampilkan status yang sedang berlangsung tanpa memulai unduhan baru.
         val activeDownload = TranslationModelDownloadManager.downloadState.value
@@ -357,6 +408,72 @@ class OcrResultActivity : ComponentActivity() {
         }
     }
 
+    private fun startOnlineTranslation(text: String) {
+        waitingForDownloadCompletion = false
+        translationJob?.cancel()
+        translationState = TranslationUiState.Translating()
+        val apiKey = preferences.getGeminiApiKey()
+        val model = preferences.getGeminiModel()
+        val source = sourceLanguageCode
+        val target = targetLanguageCode
+
+        translationJob = lifecycleScope.launch {
+            val result = GeminiTranslator.translate(
+                context = applicationContext,
+                text = text,
+                sourceCode = source,
+                targetCode = target,
+                apiKey = apiKey,
+                model = model,
+            )
+            when (result) {
+                is GeminiTranslateResult.Success -> {
+                    translationState = TranslationUiState.Success(
+                        translatedText = result.translatedText,
+                        resolvedSourceCode = source,
+                        targetCode = target,
+                        wasAutoDetected = false,
+                        sameLanguageFallback = source != TranslationLanguageCatalog.AUTO_DETECT_CODE && source == target,
+                    )
+                }
+
+                is GeminiTranslateResult.Error -> {
+                    val canFallbackOffline =
+                        result.kind == GeminiErrorKind.QUOTA_EXCEEDED ||
+                            result.kind == GeminiErrorKind.NO_INTERNET
+                    if (canFallbackOffline) {
+                        val fallbackNoteRes = if (result.kind == GeminiErrorKind.QUOTA_EXCEEDED) {
+                            R.string.translate_fallback_quota_note
+                        } else {
+                            R.string.translate_fallback_offline_note
+                        }
+                        val offlineFallback = translator.translateOfflineIfModelAvailable(
+                            text = text,
+                            sourceSelectionCode = source,
+                            targetCode = target,
+                            fallbackNote = getString(fallbackNoteRes),
+                        )
+                        if (offlineFallback != null) {
+                            translationState = offlineFallback
+                            return@launch
+                        }
+                    }
+
+                    val errorMessage = when (result.kind) {
+                        GeminiErrorKind.MISSING_API_KEY -> getString(R.string.translate_error_missing_api_key)
+                        GeminiErrorKind.QUOTA_EXCEEDED -> getString(R.string.translate_error_quota_429)
+                        GeminiErrorKind.NO_INTERNET -> getString(R.string.translate_error_no_internet)
+                        GeminiErrorKind.AUTH_ERROR -> getString(R.string.translate_error_auth)
+                        GeminiErrorKind.MODEL_NOT_FOUND -> getString(R.string.translate_error_model_not_found, model)
+                        GeminiErrorKind.API_ERROR -> result.detail?.takeIf { it.isNotBlank() }
+                            ?: getString(R.string.translate_error_failed)
+                    }
+                    translationState = TranslationUiState.Failed(errorMessage)
+                }
+            }
+        }
+    }
+
     private fun resolvePayload(intent: Intent?): OcrSessionPayload {
         OcrResultHolder.consumePayload()?.let { return it }
 
@@ -370,6 +487,7 @@ class OcrResultActivity : ComponentActivity() {
         return OcrSessionPayload(
             result = result,
             imageMode = preferences.getImageMode(),
+            sourceScript = preferences.getOcrSourceScript(),
         )
     }
 
@@ -407,14 +525,18 @@ class OcrResultActivity : ComponentActivity() {
 private fun OcrResultDialogContent(
     result: OcrResult,
     selectedImageMode: OcrImageMode,
+    selectedSourceScript: OcrSourceScript,
     processedPreview: Bitmap?,
     upscaleFactor: Int,
     isReprocessing: Boolean,
     showTranslationPanel: Boolean,
+    engineMode: TranslationEngineMode,
     translationState: TranslationUiState,
     sourceCode: String,
     targetCode: String,
     onImageModeSelected: (OcrImageMode) -> Unit,
+    onSourceScriptSelected: (OcrSourceScript) -> Unit,
+    onEngineModeSelected: (TranslationEngineMode) -> Unit,
     onTranslateClick: () -> Unit,
     onSourceSelected: (String) -> Unit,
     onTargetSelected: (String) -> Unit,
@@ -532,10 +654,12 @@ private fun OcrResultDialogContent(
                 ) {
                     ImageModeAndPreviewSection(
                         selectedMode = selectedImageMode,
+                        selectedScript = selectedSourceScript,
                         previewBitmap = processedPreview,
                         upscaleFactor = upscaleFactor,
                         isReprocessing = isReprocessing,
                         onModeSelected = onImageModeSelected,
+                        onScriptSelected = onSourceScriptSelected,
                     )
 
                     when (result) {
@@ -622,10 +746,12 @@ private fun OcrResultDialogContent(
                                         modifier = Modifier.padding(horizontal = 16.dp),
                                     )
                                     TranslationPanel(
+                                        engineMode = engineMode,
                                         sourceCode = sourceCode,
                                         targetCode = targetCode,
                                         state = translationState,
                                         maxTextHeight = translationMaxHeight,
+                                        onEngineModeSelected = onEngineModeSelected,
                                         onSourceSelected = onSourceSelected,
                                         onTargetSelected = onTargetSelected,
                                         onSwapLanguages = onSwapLanguages,
@@ -750,10 +876,12 @@ private fun OcrResultDialogContent(
 @Composable
 private fun ImageModeAndPreviewSection(
     selectedMode: OcrImageMode,
+    selectedScript: OcrSourceScript,
     previewBitmap: Bitmap?,
     upscaleFactor: Int,
     isReprocessing: Boolean,
     onModeSelected: (OcrImageMode) -> Unit,
+    onScriptSelected: (OcrSourceScript) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -761,6 +889,33 @@ private fun ImageModeAndPreviewSection(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Text(
+            text = stringResource(R.string.ocr_script_label),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OcrSourceScript.entries.forEach { script ->
+                FilterChip(
+                    selected = script == selectedScript,
+                    onClick = { onScriptSelected(script) },
+                    label = {
+                        Text(
+                            text = stringResource(script.labelRes),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    },
+                    modifier = Modifier.testTag("ocr_script_${script.testTagSuffix}"),
+                )
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

@@ -36,11 +36,47 @@ object OcrTextLayoutBuilder {
         return Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN
     }
 
+    fun isJapaneseKanaCodePoint(codePoint: Int): Boolean {
+        val script = Character.UnicodeScript.of(codePoint)
+        return script == Character.UnicodeScript.HIRAGANA ||
+            script == Character.UnicodeScript.KATAKANA
+    }
+
+    fun isHangulCodePoint(codePoint: Int): Boolean {
+        return Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HANGUL
+    }
+
+    fun isArabicCodePoint(codePoint: Int): Boolean {
+        return Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.ARABIC
+    }
+
+    fun isCjkWideCodePoint(codePoint: Int): Boolean {
+        return isHanCodePoint(codePoint) ||
+            isJapaneseKanaCodePoint(codePoint) ||
+            isHangulCodePoint(codePoint)
+    }
+
     fun containsHan(text: String): Boolean {
+        return containsCodePoint(text, ::isHanCodePoint)
+    }
+
+    fun containsJapaneseKana(text: String): Boolean {
+        return containsCodePoint(text, ::isJapaneseKanaCodePoint)
+    }
+
+    fun containsHangul(text: String): Boolean {
+        return containsCodePoint(text, ::isHangulCodePoint)
+    }
+
+    fun containsArabic(text: String): Boolean {
+        return containsCodePoint(text, ::isArabicCodePoint)
+    }
+
+    private fun containsCodePoint(text: String, predicate: (Int) -> Boolean): Boolean {
         var i = 0
         while (i < text.length) {
             val cp = text.codePointAt(i)
-            if (isHanCodePoint(cp)) return true
+            if (predicate(cp)) return true
             i += Character.charCount(cp)
         }
         return false
@@ -51,7 +87,7 @@ object OcrTextLayoutBuilder {
         var i = 0
         while (i < text.length) {
             val cp = text.codePointAt(i)
-            units += if (isHanCodePoint(cp)) 2 else 1
+            units += if (isCjkWideCodePoint(cp)) 2 else 1
             i += Character.charCount(cp)
         }
         return units
@@ -76,20 +112,25 @@ object OcrTextLayoutBuilder {
         val height: Int get() = (bottom - top).coerceAtLeast(1)
     }
 
-    fun reconstruct(rawWords: List<OcrWordBox>): String {
+    fun reconstruct(rawWords: List<OcrWordBox>, rightToLeft: Boolean = false): String {
         val words = rawWords.filter { it.text.isNotBlank() && it.right > it.left && it.bottom > it.top }
         if (words.isEmpty()) return ""
 
         val medianWordHeight = computeMedian(words.map { it.height.toFloat() }).coerceAtLeast(1f)
         val estimatedCharWidth = estimateCharWidth(words, medianWordHeight)
         val minLeft = words.minOf { it.left }
+        val maxRight = words.maxOf { it.right }
 
         val rows = groupIntoRows(words)
         val builder = StringBuilder()
 
         for (rowIndex in rows.indices) {
             val row = rows[rowIndex]
-            row.words.sortBy { it.left }
+            if (rightToLeft) {
+                row.words.sortWith(compareByDescending<OcrWordBox> { it.right }.thenByDescending { it.left })
+            } else {
+                row.words.sortBy { it.left }
+            }
 
             if (rowIndex > 0) {
                 val prevRow = rows[rowIndex - 1]
@@ -106,9 +147,13 @@ object OcrTextLayoutBuilder {
                 }
             }
 
-            // Indentasi awal baris dihitung dari selisih posisi X terhadap tepi kiri global (minLeft)
+            // Indentasi awal baris dihitung dari tepi kiri (LTR) atau tepi kanan (RTL)
             val firstWord = row.words.first()
-            val indentPx = (firstWord.left - minLeft).coerceAtLeast(0)
+            val indentPx = if (rightToLeft) {
+                (maxRight - firstWord.right).coerceAtLeast(0)
+            } else {
+                (firstWord.left - minLeft).coerceAtLeast(0)
+            }
             val indentSpaces = if (indentPx < estimatedCharWidth * 0.5f) {
                 0
             } else {
@@ -122,10 +167,15 @@ object OcrTextLayoutBuilder {
                 val word = row.words[wordIndex]
                 if (wordIndex > 0) {
                     val prevWord = row.words[wordIndex - 1]
-                    val gapPx = word.left - prevWord.right
-                    val adjacentHan = prevWord.text.lastCodePointIsHan() && word.text.firstCodePointIsHan()
+                    val gapPx = if (rightToLeft) {
+                        prevWord.left - word.right
+                    } else {
+                        word.left - prevWord.right
+                    }
+                    val adjacentNoSpaceScript =
+                        prevWord.text.lastCodePointIsNoSpaceCjk() && word.text.firstCodePointIsNoSpaceCjk()
                     val gapSpaces = when {
-                        adjacentHan && gapPx <= estimatedCharWidth * HAN_NO_SPACE_GAP_MULTIPLIER -> 0
+                        adjacentNoSpaceScript && gapPx <= estimatedCharWidth * HAN_NO_SPACE_GAP_MULTIPLIER -> 0
                         gapPx <= estimatedCharWidth * NORMAL_WORD_GAP_MULTIPLIER -> 1
                         else -> (gapPx / estimatedCharWidth)
                             .roundToInt()
@@ -177,7 +227,7 @@ object OcrTextLayoutBuilder {
     }
 
     private fun estimateCharWidth(words: List<OcrWordBox>, medianHeight: Float): Float {
-        // Huruf Han dihitung selebar 2 karakter agar rasio spasi konsisten dengan Latin/monospace
+        // Huruf CJK (Han/Kana/Hangul) dihitung selebar 2 karakter agar rasio spasi konsisten
         val perCharWidths = mutableListOf<Float>()
         for (word in words) {
             val widthUnits = displayWidthUnits(word.text)
@@ -209,13 +259,15 @@ object OcrTextLayoutBuilder {
         }
     }
 
-    private fun String.lastCodePointIsHan(): Boolean {
+    private fun String.lastCodePointIsNoSpaceCjk(): Boolean {
         if (isEmpty()) return false
-        return isHanCodePoint(codePointBefore(length))
+        val cp = codePointBefore(length)
+        return isHanCodePoint(cp) || isJapaneseKanaCodePoint(cp)
     }
 
-    private fun String.firstCodePointIsHan(): Boolean {
+    private fun String.firstCodePointIsNoSpaceCjk(): Boolean {
         if (isEmpty()) return false
-        return isHanCodePoint(codePointAt(0))
+        val cp = codePointAt(0)
+        return isHanCodePoint(cp) || isJapaneseKanaCodePoint(cp)
     }
 }

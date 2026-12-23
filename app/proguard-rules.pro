@@ -29,3 +29,17 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
+
+# Tesseract4Android & Leptonica (JNI wrappers)
+-keep class com.googlecode.tesseract.android.** { *; }
+-keepclassmembers class com.googlecode.tesseract.android.** {
+    native <methods>;
+    *;
+}
+-keep class com.googlecode.leptonica.android.** { *; }
+-keepclassmembers class com.googlecode.leptonica.android.** {
+    native <methods>;
+    *;
+}
+-dontwarn com.googlecode.tesseract.android.**
+-dontwarn com.googlecode.leptonica.android.**

@@ -1,5 +1,6 @@
 package com.example.ocr
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import com.google.mlkit.vision.common.InputImage
@@ -7,6 +8,8 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -22,13 +25,15 @@ sealed class OcrResult {
 data class OcrProcessingOutput(
     val result: OcrResult,
     val imageMode: OcrImageMode,
+    val sourceScript: OcrSourceScript = OcrSourceScript.AUTO,
     val rawCropPreview: Bitmap? = null,
     val processedPreview: Bitmap? = null,
     val upscaleFactor: Int = 1,
 )
 
 /**
- * Menjalankan ML Kit Text Recognition offline (model tertanam) di memori.
+ * Menjalankan ML Kit Text Recognition offline (Latin, Chinese, Jepang, Korea)
+ * dan Tesseract4Android (Arab) di memori.
  * Tidak pernah menyimpan gambar ke Galeri, mendukung prapemrosesan mode gambar,
  * memperbesar 2-3x khusus potongan kecil, menyusun ulang hasil dengan bounding box kata,
  * dan langsung membebaskan bitmap sementara.
@@ -46,10 +51,20 @@ object OcrRecognizer {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
 
+    private val japaneseRecognizer by lazy {
+        TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+    }
+
+    private val koreanRecognizer by lazy {
+        TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+    }
+
     suspend fun recognizeFromCrop(
         sourceBitmap: Bitmap,
         cropRect: Rect,
         imageMode: OcrImageMode = OcrImageMode.NORMAL,
+        sourceScript: OcrSourceScript = OcrSourceScript.AUTO,
+        context: Context? = null,
     ): OcrResult = withContext(Dispatchers.Default) {
         if (sourceBitmap.isRecycled || sourceBitmap.width <= 0 || sourceBitmap.height <= 0) {
             return@withContext OcrResult.Error("Bitmap sumber tidak tersedia.")
@@ -72,6 +87,8 @@ object OcrRecognizer {
             runOcrOnBitmap(
                 baseBitmap = croppedBitmap,
                 imageMode = imageMode,
+                sourceScript = sourceScript,
+                context = context,
                 keepRawPreview = false,
                 keepProcessedPreview = false,
             ).result
@@ -92,11 +109,14 @@ object OcrRecognizer {
         sourceBitmap: Bitmap,
         cropRect: Rect,
         imageMode: OcrImageMode,
+        sourceScript: OcrSourceScript = OcrSourceScript.AUTO,
+        context: Context? = null,
     ): OcrProcessingOutput = withContext(Dispatchers.Default) {
         if (sourceBitmap.isRecycled || sourceBitmap.width <= 0 || sourceBitmap.height <= 0) {
             return@withContext OcrProcessingOutput(
                 result = OcrResult.Error("Bitmap sumber tidak tersedia."),
                 imageMode = imageMode,
+                sourceScript = sourceScript,
             )
         }
 
@@ -117,6 +137,8 @@ object OcrRecognizer {
             runOcrOnBitmap(
                 baseBitmap = croppedBitmap,
                 imageMode = imageMode,
+                sourceScript = sourceScript,
+                context = context,
                 keepRawPreview = true,
                 keepProcessedPreview = true,
             )
@@ -124,6 +146,7 @@ object OcrRecognizer {
             OcrProcessingOutput(
                 result = OcrResult.Error(t.message),
                 imageMode = imageMode,
+                sourceScript = sourceScript,
             )
         } finally {
             if (croppedBitmap != null && croppedBitmap !== sourceBitmap && !croppedBitmap.isRecycled) {
@@ -139,16 +162,21 @@ object OcrRecognizer {
     suspend fun recognizeFromBitmapWithPreview(
         rawBitmap: Bitmap,
         imageMode: OcrImageMode,
+        sourceScript: OcrSourceScript = OcrSourceScript.AUTO,
+        context: Context? = null,
     ): OcrProcessingOutput = withContext(Dispatchers.Default) {
         if (rawBitmap.isRecycled || rawBitmap.width <= 0 || rawBitmap.height <= 0) {
             return@withContext OcrProcessingOutput(
                 result = OcrResult.Error("Bitmap sumber tidak tersedia."),
                 imageMode = imageMode,
+                sourceScript = sourceScript,
             )
         }
         runOcrOnBitmap(
             baseBitmap = rawBitmap,
             imageMode = imageMode,
+            sourceScript = sourceScript,
+            context = context,
             keepRawPreview = false,
             keepProcessedPreview = true,
         )
@@ -157,6 +185,8 @@ object OcrRecognizer {
     private suspend fun runOcrOnBitmap(
         baseBitmap: Bitmap,
         imageMode: OcrImageMode,
+        sourceScript: OcrSourceScript,
+        context: Context?,
         keepRawPreview: Boolean,
         keepProcessedPreview: Boolean,
     ): OcrProcessingOutput {
@@ -189,26 +219,25 @@ object OcrRecognizer {
                 modeBitmap
             }
 
-            val inputImage = InputImage.fromBitmap(ocrInputBitmap, 0)
-            // Pakai model Chinese jika hasil mengandung huruf Han; selain itu pakai model Latin
-            val chineseResult = awaitTextRecognition(chineseRecognizer, inputImage)
-            val chosenVisionText = if (OcrTextLayoutBuilder.containsHan(chineseResult.text)) {
-                chineseResult
+            val result = if (sourceScript == OcrSourceScript.ARABIC) {
+                if (context == null) {
+                    OcrResult.Error("Context diperlukan untuk OCR bahasa Arab.")
+                } else {
+                    ArabicTesseractRecognizer.recognize(context, ocrInputBitmap)
+                }
             } else {
-                awaitTextRecognition(latinRecognizer, inputImage)
+                val inputImage = InputImage.fromBitmap(ocrInputBitmap, 0)
+                val chosenVisionText = recognizeWithMlKit(inputImage, sourceScript)
+                val words = extractWordBoxes(chosenVisionText)
+                val isRtl = OcrTextLayoutBuilder.containsArabic(chosenVisionText.text)
+                val reconstructed = OcrTextLayoutBuilder.reconstruct(words, rightToLeft = isRtl)
+                if (reconstructed.isBlank()) OcrResult.Empty else OcrResult.Success(reconstructed)
             }
 
-            val words = extractWordBoxes(chosenVisionText)
-            val reconstructed = OcrTextLayoutBuilder.reconstruct(words)
-
-            val result = if (reconstructed.isBlank()) {
-                OcrResult.Empty
-            } else {
-                OcrResult.Success(reconstructed)
-            }
             OcrProcessingOutput(
                 result = result,
                 imageMode = imageMode,
+                sourceScript = sourceScript,
                 rawCropPreview = rawPreview,
                 processedPreview = processedPreview,
                 upscaleFactor = scaleFactor,
@@ -217,6 +246,7 @@ object OcrRecognizer {
             OcrProcessingOutput(
                 result = OcrResult.Error(t.message),
                 imageMode = imageMode,
+                sourceScript = sourceScript,
                 rawCropPreview = rawPreview,
                 processedPreview = processedPreview,
                 upscaleFactor = scaleFactor,
@@ -229,6 +259,49 @@ object OcrRecognizer {
                 modeBitmap.recycle()
             }
         }
+    }
+
+    private suspend fun recognizeWithMlKit(
+        inputImage: InputImage,
+        sourceScript: OcrSourceScript,
+    ): Text {
+        return when (sourceScript) {
+            OcrSourceScript.LATIN -> awaitTextRecognition(latinRecognizer, inputImage)
+            OcrSourceScript.CHINESE -> awaitTextRecognition(chineseRecognizer, inputImage)
+            OcrSourceScript.JAPANESE -> awaitTextRecognition(japaneseRecognizer, inputImage)
+            OcrSourceScript.KOREAN -> awaitTextRecognition(koreanRecognizer, inputImage)
+            OcrSourceScript.AUTO -> recognizeAutoMlKit(inputImage)
+            OcrSourceScript.ARABIC -> awaitTextRecognition(latinRecognizer, inputImage)
+        }
+    }
+
+    /**
+     * Mode Otomatis (Latin, Chinese, Jepang, Korea):
+     * 1. Cek model Chinese; jika ada Han, periksa apakah teks juga mengandung Kana (Jepang).
+     * 2. Jika tidak ada Han, cek Korea (Hangul), lalu Jepang (Kana), selain itu Latin.
+     */
+    private suspend fun recognizeAutoMlKit(inputImage: InputImage): Text {
+        val chineseResult = awaitTextRecognition(chineseRecognizer, inputImage)
+        if (OcrTextLayoutBuilder.containsHan(chineseResult.text)) {
+            val japaneseResult = awaitTextRecognition(japaneseRecognizer, inputImage)
+            return if (OcrTextLayoutBuilder.containsJapaneseKana(japaneseResult.text)) {
+                japaneseResult
+            } else {
+                chineseResult
+            }
+        }
+
+        val koreanResult = awaitTextRecognition(koreanRecognizer, inputImage)
+        if (OcrTextLayoutBuilder.containsHangul(koreanResult.text)) {
+            return koreanResult
+        }
+
+        val japaneseResult = awaitTextRecognition(japaneseRecognizer, inputImage)
+        if (OcrTextLayoutBuilder.containsJapaneseKana(japaneseResult.text)) {
+            return japaneseResult
+        }
+
+        return awaitTextRecognition(latinRecognizer, inputImage)
     }
 
     private fun extractWordBoxes(visionText: Text): List<OcrWordBox> {

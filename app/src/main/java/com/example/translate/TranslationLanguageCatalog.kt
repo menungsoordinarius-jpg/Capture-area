@@ -56,8 +56,64 @@ object TranslationLanguageCatalog {
     val sourceLanguages: List<LanguageOption> =
         listOf(LanguageOption(AUTO_DETECT_CODE, "Deteksi otomatis")) + targetLanguages
 
+    private val extraOnlineLanguages: List<LanguageOption> = listOf(
+        LanguageOption("jv", "Jawa"),
+        LanguageOption("su", "Sunda"),
+        LanguageOption("min", "Minangkabau"),
+        LanguageOption("ban", "Bali"),
+        LanguageOption("bug", "Bugis"),
+        LanguageOption("ace", "Aceh"),
+        LanguageOption("bbc", "Batak Toba"),
+        LanguageOption("mad", "Madura"),
+        LanguageOption("yue", "Kanton"),
+        LanguageOption("my", "Myanmar"),
+        LanguageOption("km", "Khmer"),
+        LanguageOption("lo", "Lao"),
+        LanguageOption("ne", "Nepal"),
+        LanguageOption("si", "Sinhala"),
+        LanguageOption("kk", "Kazakh"),
+        LanguageOption("uz", "Uzbek"),
+        LanguageOption("mn", "Mongolia"),
+        LanguageOption("sw", "Swahili"),
+        LanguageOption("af", "Afrikaans"),
+        LanguageOption("sr", "Serbia"),
+        LanguageOption("hr", "Kroasia"),
+        LanguageOption("sk", "Slowakia"),
+        LanguageOption("sl", "Slovenia"),
+        LanguageOption("bg", "Bulgaria"),
+        LanguageOption("lt", "Lituania"),
+        LanguageOption("lv", "Latvia"),
+        LanguageOption("et", "Estonia"),
+        LanguageOption("is", "Islandia"),
+        LanguageOption("ml", "Malayalam"),
+        LanguageOption("te", "Telugu"),
+        LanguageOption("kn", "Kannada"),
+        LanguageOption("mr", "Marathi"),
+        LanguageOption("gu", "Gujarati"),
+        LanguageOption("pa", "Punjabi"),
+    )
+
+    val onlineTargetLanguages: List<LanguageOption> =
+        listOf(
+            LanguageOption(TranslateLanguage.INDONESIAN, "Indonesia"),
+            LanguageOption("jv", "Jawa"),
+            LanguageOption("su", "Sunda"),
+        ) + (targetLanguages.filterNot { it.code == TranslateLanguage.INDONESIAN }) +
+            (extraOnlineLanguages.filterNot { it.code == "jv" || it.code == "su" })
+
+    val onlineSourceLanguages: List<LanguageOption> =
+        listOf(LanguageOption(AUTO_DETECT_CODE, "Deteksi otomatis")) + onlineTargetLanguages
+
     private val labelByCode: Map<String, String> =
-        sourceLanguages.associate { it.code to it.labelId }
+        (sourceLanguages + onlineSourceLanguages).associate { it.code to it.labelId }
+
+    private val onlineCodes: Set<String> = onlineTargetLanguages.map { it.code }.toSet()
+
+    fun sourceLanguagesFor(mode: TranslationEngineMode): List<LanguageOption> =
+        if (mode == TranslationEngineMode.ONLINE) onlineSourceLanguages else sourceLanguages
+
+    fun targetLanguagesFor(mode: TranslationEngineMode): List<LanguageOption> =
+        if (mode == TranslationEngineMode.ONLINE) onlineTargetLanguages else targetLanguages
 
     fun labelFor(code: String): String {
         val normalized = normalizeDetectedCode(code)
@@ -82,5 +138,9 @@ object TranslationLanguageCatalog {
 
     fun isTranslateSupported(code: String): Boolean {
         return TranslateLanguage.fromLanguageTag(code) != null
+    }
+
+    fun isOnlineSupported(code: String): Boolean {
+        return onlineCodes.contains(normalizeDetectedCode(code))
     }
 }

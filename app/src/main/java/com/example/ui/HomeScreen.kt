@@ -46,6 +46,7 @@ import com.example.ui.components.HeroBannerCard
 import com.example.ui.components.QualityPrivacyCard
 import com.example.ui.components.ServiceStatusCard
 import com.example.ui.components.TileGuideSection
+import com.example.ui.components.TranslationSettingsCard
 
 @Composable
 fun HomeScreen() {
@@ -125,6 +126,8 @@ fun HomeScreen() {
                         requestAddQuickSettingsTile(context)
                     },
                 )
+
+                TranslationSettingsCard()
 
                 QualityPrivacyCard()
 
