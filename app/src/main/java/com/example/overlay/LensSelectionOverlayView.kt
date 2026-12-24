@@ -44,8 +44,10 @@ import kotlin.math.abs
 class LensSelectionOverlayView(
     context: Context,
     private var screenshot: Bitmap?,
-    private val onSave: (cropRect: Rect, finishSaving: (Boolean) -> Unit) -> Unit,
-    private val onExtractText: (cropRect: Rect, finishProcessing: () -> Unit) -> Unit,
+    private val referenceWidth: Int = screenshot?.width ?: 0,
+    private val referenceHeight: Int = screenshot?.height ?: 0,
+    private val onSave: (viewRect: RectF, viewWidth: Int, viewHeight: Int, finishSaving: (Boolean) -> Unit) -> Unit,
+    private val onExtractText: (viewRect: RectF, viewWidth: Int, viewHeight: Int, finishProcessing: () -> Unit) -> Unit,
     private val onStartLive: (cropRect: Rect, viewRect: RectF, viewWidth: Int, viewHeight: Int) -> Unit,
     private val onStartRecord: (cropRect: Rect, viewRect: RectF, viewWidth: Int, viewHeight: Int, sourceWidth: Int, sourceHeight: Int) -> Unit,
     private val onCancel: () -> Unit,
@@ -278,13 +280,15 @@ class LensSelectionOverlayView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        // 1. Gambar layar penuh beku tanpa scaling/shift jika ukuran view == bitmap
+        // 1. Jika ada bitmap beku, gambar penuh tanpa scaling/shift; mode transparan biarkan layar berjalan terlihat
         val bmp = screenshot
-        if (bmp != null && !bmp.isRecycled) {
+        val isTransparentMode = bmp == null || bmp.isRecycled
+        if (!isTransparentMode && bmp != null) {
             canvas.drawBitmap(bmp, null, fullScreenDestRect, bitmapPaint)
         }
 
-        val currentScrimAlpha = (150 * entryProgress).toInt().coerceIn(0, 255)
+        val maxScrimAlpha = if (isTransparentMode) 96 else 150
+        val currentScrimAlpha = (maxScrimAlpha * entryProgress).toInt().coerceIn(0, 255)
         scrimPaint.color = Color.argb(currentScrimAlpha, 7, 11, 20)
 
         if (!hasSelection) {
@@ -404,16 +408,35 @@ class LensSelectionOverlayView(
         canvas.drawPath(bracketPath, cornerPaint)
     }
 
+    private fun resolveReferenceWidth(): Int {
+        val bmp = screenshot
+        return when {
+            bmp != null && !bmp.isRecycled && bmp.width > 0 -> bmp.width
+            referenceWidth > 0 -> referenceWidth
+            else -> width
+        }
+    }
+
+    private fun resolveReferenceHeight(): Int {
+        val bmp = screenshot
+        return when {
+            bmp != null && !bmp.isRecycled && bmp.height > 0 -> bmp.height
+            referenceHeight > 0 -> referenceHeight
+            else -> height
+        }
+    }
+
     private fun drawDimensionBadge(canvas: Canvas) {
-        val bmp = screenshot ?: return
-        if (bmp.isRecycled || width <= 0 || height <= 0) return
+        val refW = resolveReferenceWidth()
+        val refH = resolveReferenceHeight()
+        if (refW <= 0 || refH <= 0 || width <= 0 || height <= 0) return
 
         val (pxW, pxH) = CoordinateMapper.calculateBitmapPixelSize(
             viewRect = selectionRect,
             viewWidth = width,
             viewHeight = height,
-            bitmapWidth = bmp.width,
-            bitmapHeight = bmp.height,
+            bitmapWidth = refW,
+            bitmapHeight = refH,
         )
         val label = "$pxW × $pxH"
         val textWidth = badgeTextPaint.measureText(label)
@@ -885,15 +908,16 @@ class LensSelectionOverlayView(
 
     private fun triggerSave() {
         if (isSaving || !hasSelection) return
-        val bmp = screenshot ?: return
-        if (bmp.isRecycled) return
+        val refW = resolveReferenceWidth()
+        val refH = resolveReferenceHeight()
+        if (refW <= 0 || refH <= 0 || width <= 0 || height <= 0) return
 
         val cropRect = CoordinateMapper.mapViewRectToBitmapRect(
             viewRect = selectionRect,
             viewWidth = width,
             viewHeight = height,
-            bitmapWidth = bmp.width,
-            bitmapHeight = bmp.height,
+            bitmapWidth = refW,
+            bitmapHeight = refH,
         )
         if (cropRect.width() < 2 || cropRect.height() < 2) {
             return
@@ -908,22 +932,23 @@ class LensSelectionOverlayView(
         saveButton.text = context.getString(R.string.overlay_saving)
         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
 
-        onSave(cropRect) {
+        onSave(RectF(selectionRect), width, height) {
             isSaving = false
         }
     }
 
     private fun triggerRecord() {
         if (isSaving || !hasSelection) return
-        val bmp = screenshot ?: return
-        if (bmp.isRecycled) return
+        val refW = resolveReferenceWidth()
+        val refH = resolveReferenceHeight()
+        if (refW <= 0 || refH <= 0 || width <= 0 || height <= 0) return
 
         val cropRect = CoordinateMapper.mapViewRectToBitmapRect(
             viewRect = selectionRect,
             viewWidth = width,
             viewHeight = height,
-            bitmapWidth = bmp.width,
-            bitmapHeight = bmp.height,
+            bitmapWidth = refW,
+            bitmapHeight = refH,
         )
         if (cropRect.width() < 16 || cropRect.height() < 16) {
             return
@@ -931,20 +956,21 @@ class LensSelectionOverlayView(
 
         isSaving = true
         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        onStartRecord(cropRect, RectF(selectionRect), width, height, bmp.width, bmp.height)
+        onStartRecord(cropRect, RectF(selectionRect), width, height, refW, refH)
     }
 
     private fun triggerLive() {
         if (isSaving || !hasSelection) return
-        val bmp = screenshot ?: return
-        if (bmp.isRecycled) return
+        val refW = resolveReferenceWidth()
+        val refH = resolveReferenceHeight()
+        if (refW <= 0 || refH <= 0 || width <= 0 || height <= 0) return
 
         val cropRect = CoordinateMapper.mapViewRectToBitmapRect(
             viewRect = selectionRect,
             viewWidth = width,
             viewHeight = height,
-            bitmapWidth = bmp.width,
-            bitmapHeight = bmp.height,
+            bitmapWidth = refW,
+            bitmapHeight = refH,
         )
         if (cropRect.width() < 2 || cropRect.height() < 2) {
             return
@@ -957,15 +983,16 @@ class LensSelectionOverlayView(
 
     private fun triggerOcr() {
         if (isSaving || !hasSelection) return
-        val bmp = screenshot ?: return
-        if (bmp.isRecycled) return
+        val refW = resolveReferenceWidth()
+        val refH = resolveReferenceHeight()
+        if (refW <= 0 || refH <= 0 || width <= 0 || height <= 0) return
 
         val cropRect = CoordinateMapper.mapViewRectToBitmapRect(
             viewRect = selectionRect,
             viewWidth = width,
             viewHeight = height,
-            bitmapWidth = bmp.width,
-            bitmapHeight = bmp.height,
+            bitmapWidth = refW,
+            bitmapHeight = refH,
         )
         if (cropRect.width() < 2 || cropRect.height() < 2) {
             return
@@ -980,7 +1007,7 @@ class LensSelectionOverlayView(
         ocrButton.text = context.getString(R.string.overlay_processing_ocr)
         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
 
-        onExtractText(cropRect) {
+        onExtractText(RectF(selectionRect), width, height) {
             isSaving = false
         }
     }

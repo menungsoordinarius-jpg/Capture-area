@@ -19,6 +19,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.overlay.FrameRect
+import com.example.overlay.OuterFrameGeometry
+import kotlin.math.roundToInt
 
 /**
  * Mengelola overlay TYPE_ACCESSIBILITY_OVERLAY selama hitung mundur dan perekaman layar:
@@ -319,39 +322,61 @@ class RecordOverlayController(
     }
 
     /**
-     * Bingkai merah tipis digambar tepat di LUAR area seleksi agar tidak ikut terekam.
+     * Bingkai merah tipis bersudut siku yang seluruh pikselnya digambar DI LUAR area crop
+     * dengan jarak minimal 2 px agar tidak ikut terekam. Sisi yang menempel di tepi layar disembunyikan.
      */
     private class RecordFrameView(
         context: Context,
-        targetRect: RectF,
+        private val targetRect: RectF,
     ) : View(context) {
 
         private val density = resources.displayMetrics.density
-        private val strokePx = 2f * density
-        private val radiusPx = 10f * density
-        private val drawRect = RectF(
-            targetRect.left - strokePx,
-            targetRect.top - strokePx,
-            targetRect.right + strokePx,
-            targetRect.bottom + strokePx,
-        )
+        private val strokePx = maxOf(2, (1.5f * density).roundToInt().coerceAtMost(4))
+        private val gapPx = maxOf(OuterFrameGeometry.MIN_GAP_PX, (2f * density).roundToInt())
 
-        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(115, 0, 0, 0)
-            style = Paint.Style.STROKE
-            strokeWidth = strokePx + 2f * density
+        private val outerShadowPaint = Paint().apply {
+            isAntiAlias = false
+            color = Color.argb(120, 0, 0, 0)
+            style = Paint.Style.FILL
         }
 
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(225, 239, 68, 68)
-            style = Paint.Style.STROKE
-            strokeWidth = strokePx
+        private val borderPaint = Paint().apply {
+            isAntiAlias = false
+            color = Color.argb(230, 239, 68, 68)
+            style = Paint.Style.FILL
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            canvas.drawRoundRect(drawRect, radiusPx, radiusPx, shadowPaint)
-            canvas.drawRoundRect(drawRect, radiusPx, radiusPx, borderPaint)
+            if (width <= 0 || height <= 0) return
+
+            val layout = OuterFrameGeometry.compute(
+                cropLeft = targetRect.left,
+                cropTop = targetRect.top,
+                cropRight = targetRect.right,
+                cropBottom = targetRect.bottom,
+                viewportWidth = width,
+                viewportHeight = height,
+                strokePx = strokePx,
+                gapPx = gapPx,
+                shadowPx = 1,
+            )
+
+            // Garis kontras gelap hanya di sisi terluar (tidak pernah mendekati area crop)
+            drawRectIfPresent(canvas, layout.leftOuterShadow, outerShadowPaint)
+            drawRectIfPresent(canvas, layout.topOuterShadow, outerShadowPaint)
+            drawRectIfPresent(canvas, layout.rightOuterShadow, outerShadowPaint)
+            drawRectIfPresent(canvas, layout.bottomOuterShadow, outerShadowPaint)
+
+            drawRectIfPresent(canvas, layout.leftBar, borderPaint)
+            drawRectIfPresent(canvas, layout.topBar, borderPaint)
+            drawRectIfPresent(canvas, layout.rightBar, borderPaint)
+            drawRectIfPresent(canvas, layout.bottomBar, borderPaint)
+        }
+
+        private fun drawRectIfPresent(canvas: Canvas, rect: FrameRect?, paint: Paint) {
+            if (rect == null) return
+            canvas.drawRect(rect.left, rect.top, rect.right, rect.bottom, paint)
         }
     }
 }

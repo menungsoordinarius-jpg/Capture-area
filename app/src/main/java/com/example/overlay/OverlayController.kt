@@ -10,13 +10,15 @@ import android.view.Gravity
 import android.view.WindowManager
 
 /**
- * Mengelola siklus hidup overlay TYPE_ACCESSIBILITY_OVERLAY satu layar penuh tanpa bergeser,
- * serta memastikan bitmap layar penuh selalu didaur ulang begitu overlay ditutup.
+ * Mengelola siklus hidup overlay TYPE_ACCESSIBILITY_OVERLAY satu layar penuh tanpa bergeser.
+ * Mode seleksi transparan tidak mengambil screenshot atau menahan bitmap layar penuh;
+ * saat Simpan/Ambil Teks ditekan, overlay langsung disembunyikan agar layanan dapat
+ * mengambil screenshot bersih dari layar yang sedang berjalan.
  */
 class OverlayController(
     private val service: AccessibilityService,
-    private val onSaveRequested: (fullBitmap: Bitmap, cropRect: Rect, onComplete: (Boolean) -> Unit) -> Unit,
-    private val onExtractTextRequested: (fullBitmap: Bitmap, cropRect: Rect, onComplete: () -> Unit) -> Unit,
+    private val onSaveRequested: (viewRect: RectF, viewWidth: Int, viewHeight: Int) -> Unit,
+    private val onExtractTextRequested: (viewRect: RectF, viewWidth: Int, viewHeight: Int) -> Unit,
     private val onStartLiveRequested: (cropRect: Rect, viewRect: RectF, viewWidth: Int, viewHeight: Int) -> Unit,
     private val onStartRecordRequested: (cropRect: Rect, viewRect: RectF, viewWidth: Int, viewHeight: Int, sourceWidth: Int, sourceHeight: Int) -> Unit,
     private val onOverlayClosed: () -> Unit,
@@ -24,43 +26,27 @@ class OverlayController(
 
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var currentOverlayView: LensSelectionOverlayView? = null
-    private var currentBitmap: Bitmap? = null
 
     val isShowing: Boolean
         get() = currentOverlayView != null
 
-    fun show(screenshotBitmap: Bitmap) {
-        // Pastikan tidak ada overlay lama yang tertinggal
+    fun showTransparent(referenceWidth: Int, referenceHeight: Int) {
         dismissImmediately()
-
-        currentBitmap = screenshotBitmap
 
         val overlayView = LensSelectionOverlayView(
             context = service,
-            screenshot = screenshotBitmap,
-            onSave = { cropRect, finishSaving ->
-                val bmp = currentBitmap
-                if (bmp == null || bmp.isRecycled) {
-                    finishSaving(false)
-                    dismissWithAnimation()
-                    return@LensSelectionOverlayView
-                }
-                onSaveRequested(bmp, cropRect) { success ->
-                    finishSaving(success)
-                    dismissWithAnimation()
-                }
+            screenshot = null,
+            referenceWidth = referenceWidth,
+            referenceHeight = referenceHeight,
+            onSave = { viewRect, viewWidth, viewHeight, finishSaving ->
+                finishSaving(true)
+                hideForCleanCapture()
+                onSaveRequested(viewRect, viewWidth, viewHeight)
             },
-            onExtractText = { cropRect, finishProcessing ->
-                val bmp = currentBitmap
-                if (bmp == null || bmp.isRecycled) {
-                    finishProcessing()
-                    dismissWithAnimation()
-                    return@LensSelectionOverlayView
-                }
-                onExtractTextRequested(bmp, cropRect) {
-                    finishProcessing()
-                    dismissWithAnimation()
-                }
+            onExtractText = { viewRect, viewWidth, viewHeight, finishProcessing ->
+                finishProcessing()
+                hideForCleanCapture()
+                onExtractTextRequested(viewRect, viewWidth, viewHeight)
             },
             onStartLive = { cropRect, viewRect, viewWidth, viewHeight ->
                 dismissImmediately()
@@ -100,7 +86,6 @@ class OverlayController(
             overlayView.requestFocus()
             overlayView.playEnterAnimation()
         } catch (_: Throwable) {
-            releaseBitmapAndReference()
             onOverlayClosed()
         }
     }
@@ -108,33 +93,27 @@ class OverlayController(
     fun dismissWithAnimation() {
         val view = currentOverlayView ?: return
         view.playExitAnimation {
-            removeViewAndCleanup(view)
+            removeViewAndCleanup(view, notifyClosed = true)
         }
     }
 
     fun dismissImmediately() {
-        val view = currentOverlayView
-        if (view != null) {
-            removeViewAndCleanup(view)
-        } else {
-            releaseBitmapAndReference()
-        }
+        val view = currentOverlayView ?: return
+        removeViewAndCleanup(view, notifyClosed = true)
     }
 
-    private fun removeViewAndCleanup(view: LensSelectionOverlayView) {
+    private fun hideForCleanCapture() {
+        val view = currentOverlayView ?: return
+        removeViewAndCleanup(view, notifyClosed = false)
+    }
+
+    private fun removeViewAndCleanup(view: LensSelectionOverlayView, notifyClosed: Boolean) {
         if (currentOverlayView !== view) return
         currentOverlayView = null
         runCatching { windowManager.removeViewImmediate(view) }
         view.releaseResources()
-        releaseBitmapAndReference()
-        onOverlayClosed()
-    }
-
-    private fun releaseBitmapAndReference() {
-        val bitmap = currentBitmap
-        currentBitmap = null
-        if (bitmap != null && !bitmap.isRecycled) {
-            bitmap.recycle()
+        if (notifyClosed) {
+            onOverlayClosed()
         }
     }
 }

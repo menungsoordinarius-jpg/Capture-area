@@ -12,8 +12,10 @@ import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
+import com.example.overlay.CoordinateMapper
 import com.example.R
 import com.example.live.LiveTranslationController
 import com.example.ocr.OcrRecognizer
@@ -118,8 +120,9 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Memulai alur penangkapan layar:
-     * tutup panel notifikasi -> tunggu ~500 ms -> takeScreenshot().
+     * Memulai alur seleksi tanpa membekukan layar:
+     * tunggu panel notifikasi tertutup -> tampilkan overlay seleksi transparan
+     * mengacu pada resolusi asli layar (tanpa memanggil takeScreenshot).
      */
     fun startCaptureFlow(
         dismissShadeFirst: Boolean = true,
@@ -136,51 +139,31 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         pendingCaptureJob = serviceScope.launch {
             if (dismissShadeFirst) {
                 performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-                // Tunggu ~500 ms agar panel notifikasi/Quick Settings benar-benar menghilang
                 delay(SHADE_DISMISS_DELAY_MS)
             } else {
                 // Tunggu selesai menutup panel (600 ms dari Activity transparan tile) atau jeda singkat dari aplikasi
                 delay(captureDelayMs ?: IN_APP_CAPTURE_DELAY_MS)
             }
 
-            requestHardwareScreenshot()
+            val controller = overlayController
+            if (controller == null) {
+                CaptureSessionBridge.setCaptureActive(false)
+                return@launch
+            }
+            val (screenW, screenH) = getRealDisplaySize()
+            controller.showTransparent(
+                referenceWidth = screenW,
+                referenceHeight = screenH,
+            )
         }
     }
 
-    private fun requestHardwareScreenshot() {
-        takeScreenshot(
-            Display.DEFAULT_DISPLAY,
-            screenshotExecutor,
-            object : TakeScreenshotCallback {
-                override fun onSuccess(screenshot: ScreenshotResult) {
-                    val softwareBitmap = copyHardwareBufferToArgb8888(screenshot)
-                    if (softwareBitmap == null) {
-                        mainHandler.post {
-                            CaptureSessionBridge.setCaptureActive(false)
-                            showToast(getString(R.string.toast_capture_failed))
-                        }
-                        return
-                    }
-
-                    mainHandler.post {
-                        val controller = overlayController
-                        if (controller == null) {
-                            safeRecycle(softwareBitmap)
-                            CaptureSessionBridge.setCaptureActive(false)
-                            return@post
-                        }
-                        controller.show(softwareBitmap)
-                    }
-                }
-
-                override fun onFailure(errorCode: Int) {
-                    mainHandler.post {
-                        CaptureSessionBridge.setCaptureActive(false)
-                        showToast(getString(R.string.toast_capture_failed))
-                    }
-                }
-            },
-        )
+    private fun getRealDisplaySize(): Pair<Int, Int> {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val bounds = wm.maximumWindowMetrics.bounds
+        val w = bounds.width().coerceAtLeast(resources.displayMetrics.widthPixels)
+        val h = bounds.height().coerceAtLeast(resources.displayMetrics.heightPixels)
+        return w to h
     }
 
     /**
@@ -204,60 +187,99 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
     }
 
     private fun handleSaveCrop(
-        fullBitmap: Bitmap,
-        cropRect: Rect,
-        onComplete: (Boolean) -> Unit,
+        viewRect: RectF,
+        viewWidth: Int,
+        viewHeight: Int,
     ) {
         serviceScope.launch {
-            val result = ImageCropStorage.cropAndSavePng(
-                context = applicationContext,
-                sourceBitmap = fullBitmap,
-                cropRect = cropRect,
-            )
+            var fullBitmap: Bitmap? = null
+            try {
+                // Tunggu overlay benar-benar hilang dari layar sebelum takeScreenshot
+                delay(OVERLAY_HIDE_BEFORE_CAPTURE_DELAY_MS)
+                fullBitmap = captureSingleScreenshotBitmap()
+                if (fullBitmap == null) {
+                    showToast(getString(R.string.toast_capture_failed))
+                    return@launch
+                }
 
-            result.onSuccess { output ->
-                showToast(
-                    getString(
-                        R.string.toast_save_success,
-                        output.widthPx,
-                        output.heightPx,
-                    ),
+                val cropRect = CoordinateMapper.mapViewRectToBitmapRect(
+                    viewRect = viewRect,
+                    viewWidth = viewWidth,
+                    viewHeight = viewHeight,
+                    bitmapWidth = fullBitmap.width,
+                    bitmapHeight = fullBitmap.height,
                 )
-                onComplete(true)
-            }.onFailure {
-                showToast(getString(R.string.toast_save_failed))
-                onComplete(false)
+                val result = ImageCropStorage.cropAndSavePng(
+                    context = applicationContext,
+                    sourceBitmap = fullBitmap,
+                    cropRect = cropRect,
+                )
+
+                result.onSuccess { output ->
+                    showToast(
+                        getString(
+                            R.string.toast_save_success,
+                            output.widthPx,
+                            output.heightPx,
+                        ),
+                    )
+                }.onFailure {
+                    showToast(getString(R.string.toast_save_failed))
+                }
+            } finally {
+                safeRecycle(fullBitmap)
+                CaptureSessionBridge.setCaptureActive(false)
             }
         }
     }
 
     private fun handleExtractText(
-        fullBitmap: Bitmap,
-        cropRect: Rect,
-        onComplete: () -> Unit,
+        viewRect: RectF,
+        viewWidth: Int,
+        viewHeight: Int,
     ) {
         serviceScope.launch {
-            val prefs = TranslationPreferences(applicationContext)
-            val imageMode = prefs.getImageMode()
-            val sourceScript = prefs.getOcrSourceScript()
-            val output = OcrRecognizer.recognizeFromCropWithPreview(
-                sourceBitmap = fullBitmap,
-                cropRect = cropRect,
-                imageMode = imageMode,
-                sourceScript = sourceScript,
-                context = applicationContext,
-            )
-            onComplete()
-            val payload = OcrSessionPayload(
-                result = output.result,
-                imageMode = output.imageMode,
-                sourceScript = output.sourceScript,
-                rawCropBitmap = output.rawCropPreview,
-                processedPreviewBitmap = output.processedPreview,
-                upscaleFactor = output.upscaleFactor,
-            )
-            val intent = OcrResultActivity.createIntent(applicationContext, payload)
-            runCatching { startActivity(intent) }
+            var fullBitmap: Bitmap? = null
+            try {
+                // Tunggu overlay benar-benar hilang dari layar sebelum takeScreenshot
+                delay(OVERLAY_HIDE_BEFORE_CAPTURE_DELAY_MS)
+                fullBitmap = captureSingleScreenshotBitmap()
+                if (fullBitmap == null) {
+                    showToast(getString(R.string.toast_capture_failed))
+                    return@launch
+                }
+
+                val cropRect = CoordinateMapper.mapViewRectToBitmapRect(
+                    viewRect = viewRect,
+                    viewWidth = viewWidth,
+                    viewHeight = viewHeight,
+                    bitmapWidth = fullBitmap.width,
+                    bitmapHeight = fullBitmap.height,
+                )
+                val prefs = TranslationPreferences(applicationContext)
+                val imageMode = prefs.getImageMode()
+                val sourceScript = prefs.getOcrSourceScript()
+                val output = OcrRecognizer.recognizeFromCropWithPreview(
+                    sourceBitmap = fullBitmap,
+                    cropRect = cropRect,
+                    imageMode = imageMode,
+                    sourceScript = sourceScript,
+                    context = applicationContext,
+                )
+                val payload = OcrSessionPayload(
+                    result = output.result,
+                    imageMode = output.imageMode,
+                    sourceScript = output.sourceScript,
+                    rawCropBitmap = output.rawCropPreview,
+                    processedPreviewBitmap = output.processedPreview,
+                    upscaleFactor = output.upscaleFactor,
+                )
+                val intent = OcrResultActivity.createIntent(applicationContext, payload)
+                runCatching { startActivity(intent) }
+            } finally {
+                safeRecycle(fullBitmap)
+                CaptureSessionBridge.setCaptureActive(false)
+            }
         }
     }
 
@@ -412,5 +434,6 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
     companion object {
         private const val SHADE_DISMISS_DELAY_MS = 520L
         private const val IN_APP_CAPTURE_DELAY_MS = 220L
+        private const val OVERLAY_HIDE_BEFORE_CAPTURE_DELAY_MS = 160L
     }
 }
