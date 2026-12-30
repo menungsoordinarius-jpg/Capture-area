@@ -3,6 +3,7 @@ package com.example.tile
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import com.example.service.CaptureSessionBridge
 
 /**
@@ -14,12 +15,17 @@ class TileCaptureTrampolineActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Log.i(LOG_TAG, "TileCaptureTrampolineActivity onCreate")
         disableTransition()
 
         finish()
         disableTransition()
 
-        CaptureSessionBridge.resumeCaptureAfterTrampoline(TILE_CAPTURE_DELAY_MS)
+        val resumed = CaptureSessionBridge.resumeCaptureAfterTrampoline(TILE_CAPTURE_DELAY_MS)
+        if (!resumed) {
+            Log.w(LOG_TAG, "resumeCaptureAfterTrampoline gagal — layanan tidak terhubung, reset status")
+            CaptureSessionBridge.setCaptureActive(false)
+        }
     }
 
     private fun disableTransition() {
@@ -33,6 +39,7 @@ class TileCaptureTrampolineActivity : Activity() {
     }
 
     companion object {
+        private const val LOG_TAG = "TangkapAreaFlow"
         private const val TILE_CAPTURE_DELAY_MS = 600L
     }
 }

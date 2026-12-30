@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -28,6 +29,7 @@ import com.example.record.RecordPermissionActivity
 import com.example.record.RecordRequest
 import com.example.storage.ImageCropStorage
 import com.example.translate.TranslationPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +38,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 
@@ -86,7 +89,9 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
             onStopped = ::handleLiveStopped,
         )
         recordOverlayController = RecordOverlayController(this)
+        CaptureSessionBridge.setCaptureActive(false)
         CaptureSessionBridge.attachService(this)
+        Log.i(LOG_TAG, "ScreenCaptureAccessibilityService terhubung")
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -131,31 +136,67 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         dismissShadeFirst: Boolean = true,
         captureDelayMs: Long? = null,
     ) {
-        if (CaptureSessionBridge.isCaptureActive.value || overlayController?.isShowing == true) {
+        val overlayShowing = overlayController?.isShowing == true
+        val bridgeActive = CaptureSessionBridge.isCaptureActive.value
+        val jobActive = pendingCaptureJob?.isActive == true
+        Log.i(
+            LOG_TAG,
+            "startCaptureFlow(dismissShadeFirst=$dismissShadeFirst, delay=$captureDelayMs, overlayShowing=$overlayShowing, bridgeActive=$bridgeActive, jobActive=$jobActive)",
+        )
+
+        if (overlayShowing) {
+            Log.i(LOG_TAG, "Overlay sudah terpasang — tampilkan toast sibuk")
             showToast(getString(R.string.toast_capture_busy))
             return
         }
 
-        pendingCaptureJob?.cancel()
-        CaptureSessionBridge.setCaptureActive(true)
+        if (bridgeActive || jobActive) {
+            Log.w(LOG_TAG, "Status aktif tetapi overlay tidak ada — reset dan mulai ulang")
+            pendingCaptureJob?.cancel()
+            pendingCaptureJob = null
+            CaptureSessionBridge.setCaptureActive(false)
+        }
 
         pendingCaptureJob = serviceScope.launch {
-            if (dismissShadeFirst) {
-                performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-                delay(captureDelayMs ?: SHADE_DISMISS_DELAY_MS)
+            try {
+                if (dismissShadeFirst) {
+                    val dismissed = runCatching {
+                        performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+                    }.onFailure {
+                        Log.w(LOG_TAG, "GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE gagal", it)
+                    }.getOrDefault(false)
+                    Log.i(LOG_TAG, "GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE dipanggil (result=$dismissed)")
 
-                if (isNotificationShadeStillOpen()) {
-                    val collapsed = CaptureSessionBridge.requestCollapseShadeViaTile()
-                    if (collapsed) {
-                        // Lanjutan alur ditangani oleh resumeCaptureAfterTrampoline()
-                        return@launch
+                    delay(captureDelayMs ?: SHADE_DISMISS_DELAY_MS)
+
+                    val shadeOpen = isNotificationShadeStillOpen()
+                    Log.i(LOG_TAG, "Cek panel setelah jeda: shadeStillOpen=$shadeOpen")
+                    if (shadeOpen) {
+                        val collapsed = CaptureSessionBridge.requestCollapseShadeViaTile()
+                        Log.i(LOG_TAG, "Fallback collapseShadeWithTrampoline result=$collapsed")
+                        if (collapsed) {
+                            // Tunggu resumeCaptureAfterTrampoline; jika dibatalkan oleh sistem, lanjutkan setelah timeout
+                            delay(TRAMPOLINE_FALLBACK_TIMEOUT_MS)
+                            Log.w(LOG_TAG, "Timeout menunggu fallback Activity penutup panel — tetap tampilkan overlay")
+                        }
                     }
+                } else {
+                    delay(captureDelayMs ?: IN_APP_CAPTURE_DELAY_MS)
                 }
-            } else {
-                delay(captureDelayMs ?: IN_APP_CAPTURE_DELAY_MS)
-            }
 
-            showTransparentSelectionOverlay()
+                showTransparentSelectionOverlay()
+            } catch (ce: CancellationException) {
+                Log.d(LOG_TAG, "startCaptureFlow dibatalkan")
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(LOG_TAG, "startCaptureFlow gagal", t)
+                CaptureSessionBridge.setCaptureActive(false)
+                showToast(getString(R.string.toast_overlay_attach_failed))
+            } finally {
+                if (overlayController?.isShowing != true) {
+                    CaptureSessionBridge.setCaptureActive(false)
+                }
+            }
         }
     }
 
@@ -164,26 +205,51 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
      * Tidak memanggil GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE ataupun startActivityAndCollapse lagi.
      */
     fun resumeCaptureAfterTrampoline(captureDelayMs: Long) {
+        Log.i(LOG_TAG, "resumeCaptureAfterTrampoline(delay=$captureDelayMs, overlayShowing=${overlayController?.isShowing == true})")
         if (overlayController?.isShowing == true) return
         pendingCaptureJob?.cancel()
-        CaptureSessionBridge.setCaptureActive(true)
+        CaptureSessionBridge.setCaptureActive(false)
         pendingCaptureJob = serviceScope.launch {
-            delay(captureDelayMs)
-            showTransparentSelectionOverlay()
+            try {
+                delay(captureDelayMs)
+                showTransparentSelectionOverlay()
+            } catch (ce: CancellationException) {
+                Log.d(LOG_TAG, "resumeCaptureAfterTrampoline dibatalkan")
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(LOG_TAG, "resumeCaptureAfterTrampoline gagal", t)
+                CaptureSessionBridge.setCaptureActive(false)
+                showToast(getString(R.string.toast_overlay_attach_failed))
+            } finally {
+                if (overlayController?.isShowing != true) {
+                    CaptureSessionBridge.setCaptureActive(false)
+                }
+            }
         }
     }
 
     private fun showTransparentSelectionOverlay() {
         val controller = overlayController
         if (controller == null) {
+            Log.e(LOG_TAG, "overlayController null — gagal menampilkan overlay")
             CaptureSessionBridge.setCaptureActive(false)
+            showToast(getString(R.string.toast_overlay_attach_failed))
             return
         }
         val (screenW, screenH) = getRealDisplaySize()
-        controller.showTransparent(
+        Log.i(LOG_TAG, "Menampilkan overlay seleksi pada resolusi ${screenW}x${screenH}")
+        val attached = controller.showTransparent(
             referenceWidth = screenW,
             referenceHeight = screenH,
         )
+        val isActuallyShowing = attached && controller.isShowing
+        CaptureSessionBridge.setCaptureActive(isActuallyShowing)
+        if (!isActuallyShowing) {
+            Log.e(LOG_TAG, "Overlay gagal terpasang (attached=$attached, isShowing=${controller.isShowing})")
+            showToast(getString(R.string.toast_overlay_attach_failed))
+        } else {
+            Log.i(LOG_TAG, "Overlay seleksi aktif dan siap menerima sentuhan")
+        }
     }
 
     private fun isNotificationShadeStillOpen(): Boolean {
@@ -241,13 +307,19 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         viewWidth: Int,
         viewHeight: Int,
     ) {
+        // Overlay sudah dilepas oleh hideForCleanCapture sebelum callback ini dipanggil
+        CaptureSessionBridge.setCaptureActive(false)
         serviceScope.launch {
             var fullBitmap: Bitmap? = null
             try {
                 // Tunggu overlay benar-benar hilang dari layar sebelum takeScreenshot
                 delay(OVERLAY_HIDE_BEFORE_CAPTURE_DELAY_MS)
-                fullBitmap = captureSingleScreenshotBitmap()
+                Log.i(LOG_TAG, "Mengambil screenshot untuk Simpan")
+                fullBitmap = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
+                    captureSingleScreenshotBitmap()
+                }
                 if (fullBitmap == null) {
+                    Log.w(LOG_TAG, "Screenshot Simpan null atau timeout")
                     showToast(getString(R.string.toast_capture_failed))
                     return@launch
                 }
@@ -288,13 +360,19 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         viewWidth: Int,
         viewHeight: Int,
     ) {
+        // Overlay sudah dilepas oleh hideForCleanCapture sebelum callback ini dipanggil
+        CaptureSessionBridge.setCaptureActive(false)
         serviceScope.launch {
             var fullBitmap: Bitmap? = null
             try {
                 // Tunggu overlay benar-benar hilang dari layar sebelum takeScreenshot
                 delay(OVERLAY_HIDE_BEFORE_CAPTURE_DELAY_MS)
-                fullBitmap = captureSingleScreenshotBitmap()
+                Log.i(LOG_TAG, "Mengambil screenshot untuk OCR")
+                fullBitmap = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
+                    captureSingleScreenshotBitmap()
+                }
                 if (fullBitmap == null) {
+                    Log.w(LOG_TAG, "Screenshot OCR null atau timeout")
                     showToast(getString(R.string.toast_capture_failed))
                     return@launch
                 }
@@ -326,6 +404,10 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
                 )
                 val intent = OcrResultActivity.createIntent(applicationContext, payload)
                 runCatching { startActivity(intent) }
+                    .onFailure {
+                        Log.e(LOG_TAG, "Gagal membuka OcrResultActivity", it)
+                        showToast(getString(R.string.ocr_error_message))
+                    }
             } finally {
                 safeRecycle(fullBitmap)
                 CaptureSessionBridge.setCaptureActive(false)
@@ -339,7 +421,9 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         viewWidth: Int,
         viewHeight: Int,
     ) {
+        CaptureSessionBridge.setCaptureActive(false)
         val live = liveController ?: return
+        Log.i(LOG_TAG, "Memulai mode Live untuk area $cropRect")
         registerScreenOffReceiver()
         CaptureSessionBridge.setLiveActive(true)
         live.start(
@@ -359,6 +443,8 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         sourceWidth: Int,
         sourceHeight: Int,
     ) {
+        CaptureSessionBridge.setCaptureActive(false)
+        Log.i(LOG_TAG, "Membuka RecordPermissionActivity untuk area $cropRect")
         val request = RecordRequest(
             cropRect = cropRect,
             viewRect = viewRect,
@@ -371,6 +457,10 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         )
         val intent = RecordPermissionActivity.createIntent(applicationContext, request)
         runCatching { startActivity(intent) }
+            .onFailure {
+                Log.e(LOG_TAG, "Gagal membuka RecordPermissionActivity", it)
+                showToast(getString(R.string.record_failed_toast))
+            }
     }
 
     fun showRecordCountdown(
@@ -420,26 +510,34 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
 
     private suspend fun captureSingleScreenshotBitmap(): Bitmap? =
         suspendCancellableCoroutine { continuation ->
-            takeScreenshot(
-                Display.DEFAULT_DISPLAY,
-                screenshotExecutor,
-                object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        val softwareBitmap = copyHardwareBufferToArgb8888(screenshot)
-                        if (continuation.isActive) {
-                            continuation.resume(softwareBitmap)
-                        } else {
-                            safeRecycle(softwareBitmap)
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    screenshotExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            val softwareBitmap = copyHardwareBufferToArgb8888(screenshot)
+                            if (continuation.isActive) {
+                                continuation.resume(softwareBitmap)
+                            } else {
+                                safeRecycle(softwareBitmap)
+                            }
                         }
-                    }
 
-                    override fun onFailure(errorCode: Int) {
-                        if (continuation.isActive) {
-                            continuation.resume(null)
+                        override fun onFailure(errorCode: Int) {
+                            Log.w(LOG_TAG, "takeScreenshot onFailure errorCode=$errorCode")
+                            if (continuation.isActive) {
+                                continuation.resume(null)
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            } catch (t: Throwable) {
+                Log.e(LOG_TAG, "takeScreenshot melempar exception", t)
+                if (continuation.isActive) {
+                    continuation.resume(null)
+                }
+            }
         }
 
     private fun registerScreenOffReceiver() {
@@ -482,8 +580,11 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val LOG_TAG = "TangkapAreaFlow"
         private const val SHADE_DISMISS_DELAY_MS = 500L
         private const val IN_APP_CAPTURE_DELAY_MS = 220L
         private const val OVERLAY_HIDE_BEFORE_CAPTURE_DELAY_MS = 160L
+        private const val TRAMPOLINE_FALLBACK_TIMEOUT_MS = 1_200L
+        private const val SCREENSHOT_TIMEOUT_MS = 5_000L
     }
 }

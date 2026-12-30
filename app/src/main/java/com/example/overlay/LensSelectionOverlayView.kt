@@ -14,6 +14,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -178,6 +179,8 @@ class LensSelectionOverlayView(
 
     init {
         setWillNotDraw(false)
+        visibility = View.VISIBLE
+        isClickable = true
         isFocusable = true
         isFocusableInTouchMode = true
         contentDescription = context.getString(R.string.cd_capture_overlay)
@@ -226,8 +229,31 @@ class LensSelectionOverlayView(
         return super.onKeyDown(keyCode, event)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        Log.i(
+            LOG_TAG,
+            "LensSelectionOverlayView terpasang di window (${width}x${height}, ref=${referenceWidth}x${referenceHeight}, transparent=${screenshot == null})",
+        )
+    }
+
+    override fun onDetachedFromWindow() {
+        Log.i(LOG_TAG, "LensSelectionOverlayView dilepas dari window (isClosing=$isClosing)")
+        super.onDetachedFromWindow()
+    }
+
     fun playEnterAnimation() {
         scrimAnimator?.cancel()
+        val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+        Log.d(LOG_TAG, "playEnterAnimation (animatorsEnabled=$animatorsEnabled)")
+        if (!animatorsEnabled) {
+            entryProgress = 1f
+            hintPill.alpha = if (!hasSelection) 1f else 0f
+            hintPill.translationY = 0f
+            actionBar.alpha = 1f
+            invalidate()
+            return
+        }
         scrimAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 280L
             interpolator = DecelerateInterpolator(1.8f)
@@ -238,6 +264,19 @@ class LensSelectionOverlayView(
                 actionBar.alpha = entryProgress
                 invalidate()
             }
+            addListener(
+                object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (!isClosing) {
+                            entryProgress = 1f
+                            hintPill.alpha = if (!hasSelection) 1f else 0f
+                            hintPill.translationY = 0f
+                            actionBar.alpha = 1f
+                            invalidate()
+                        }
+                    }
+                },
+            )
             start()
         }
     }
@@ -247,6 +286,15 @@ class LensSelectionOverlayView(
         isClosing = true
         scrimAnimator?.cancel()
         gridAnimator?.cancel()
+
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            entryProgress = 0f
+            hintPill.alpha = 0f
+            actionBar.alpha = 0f
+            invalidate()
+            onEnd()
+            return
+        }
 
         val startProgress = entryProgress
         scrimAnimator = ValueAnimator.ofFloat(startProgress, 0f).apply {
@@ -1050,6 +1098,7 @@ class LensSelectionOverlayView(
     }
 
     companion object {
+        private const val LOG_TAG = "TangkapAreaFlow"
         private const val TAG_CANCEL_BTN = "btn_cancel"
         private const val TAG_RECORD_BTN = "btn_record"
         private const val TAG_LIVE_BTN = "btn_live"

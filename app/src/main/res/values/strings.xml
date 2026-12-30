@@ -56,6 +56,7 @@
     <string name="toast_service_inactive">Aktifkan layanan aksesibilitas Tangkap Area terlebih dahulu.</string>
     <string name="toast_selection_too_small">Area seleksi terlalu kecil. Geser untuk memperbesar kotak.</string>
     <string name="toast_capture_busy">Tangkapan layar sedang berlangsung…</string>
+    <string name="toast_overlay_attach_failed">Gagal menampilkan overlay seleksi layar.</string>
     <string name="cd_hero_illustration">Ilustrasi kotak seleksi layar bergaya Lens</string>
     <string name="cd_status_icon">Ikon status layanan aksesibilitas</string>
     <string name="cd_capture_overlay">Lapisan seleksi area tangkapan layar</string>

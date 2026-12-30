@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.util.Log
 import com.example.MainActivity
 import com.example.R
 import com.example.record.RecordSessionState
@@ -37,13 +38,19 @@ class CaptureTileService : TileService() {
         CaptureSessionBridge.attachTileService(this)
 
         val serviceReady = CaptureSessionBridge.isServiceEnabled(this)
+        Log.i(
+            LOG_TAG,
+            "Tile onClick (serviceReady=$serviceReady, recording=${RecordSessionState.isRecording.value}, live=${CaptureSessionBridge.isLiveActive.value}, captureActive=${CaptureSessionBridge.isCaptureActive.value})",
+        )
         if (!serviceReady) {
+            CaptureSessionBridge.setCaptureActive(false)
             openHomeScreen()
             return
         }
 
         // Menekan tile saat merekam akan menghentikan rekaman
         if (RecordSessionState.isRecording.value) {
+            Log.i(LOG_TAG, "Tile menghentikan rekaman")
             RecordSessionState.stopRecording()
             refreshTileState()
             return
@@ -51,6 +58,7 @@ class CaptureTileService : TileService() {
 
         // Menekan tile saat mode Live aktif akan menghentikannya
         if (CaptureSessionBridge.isLiveActive.value) {
+            Log.i(LOG_TAG, "Tile menghentikan mode Live")
             CaptureSessionBridge.stopLive()
             refreshTileState()
             return
@@ -61,7 +69,9 @@ class CaptureTileService : TileService() {
             dismissShadeFirst = true,
             captureDelayMs = SHADE_CHECK_DELAY_MS,
         )
+        Log.i(LOG_TAG, "Tile requestCapture result=$triggered")
         if (!triggered) {
+            CaptureSessionBridge.setCaptureActive(false)
             android.widget.Toast.makeText(
                 applicationContext,
                 getString(R.string.toast_service_inactive),
@@ -82,7 +92,10 @@ class CaptureTileService : TileService() {
                     Intent.FLAG_ACTIVITY_NO_USER_ACTION
             }
             launchActivityAndCollapse(intent, REQUEST_CODE_START_CAPTURE, noAnimation = true)
+            Log.i(LOG_TAG, "collapseShadeWithTrampoline berhasil dipanggil")
             true
+        }.onFailure {
+            Log.e(LOG_TAG, "collapseShadeWithTrampoline gagal membuka Activity", it)
         }.getOrDefault(false)
     }
 
@@ -139,6 +152,7 @@ class CaptureTileService : TileService() {
     }
 
     companion object {
+        private const val LOG_TAG = "TangkapAreaFlow"
         private const val REQUEST_CODE_OPEN_HOME = 1001
         private const val REQUEST_CODE_START_CAPTURE = 1002
         private const val SHADE_CHECK_DELAY_MS = 500L
