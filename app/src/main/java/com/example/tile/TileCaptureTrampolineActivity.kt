@@ -1,18 +1,14 @@
 package com.example.tile
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
-import com.example.MainActivity
-import com.example.R
 import com.example.service.CaptureSessionBridge
 
 /**
- * Activity transparan tanpa animasi untuk menutup panel notifikasi/Quick Settings
- * lewat startActivityAndCollapse() (penting pada ROM seperti Infinix XOS),
- * langsung selesai, lalu meminta AccessibilityService mengambil screenshot setelah ~600 ms.
+ * Activity transparan tanpa animasi sebagai fallback khusus ketika panel notifikasi
+ * masih terbuka ~500 ms setelah GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE (mis. Infinix XOS).
+ * Tidak pernah membuka halaman utama aplikasi.
  */
 class TileCaptureTrampolineActivity : Activity() {
 
@@ -23,23 +19,7 @@ class TileCaptureTrampolineActivity : Activity() {
         finish()
         disableTransition()
 
-        val triggered = CaptureSessionBridge.requestCapture(
-            dismissShadeFirst = false,
-            captureDelayMs = TILE_CAPTURE_DELAY_MS,
-        )
-        if (!triggered) {
-            Toast.makeText(
-                applicationContext,
-                getString(R.string.toast_service_inactive),
-                Toast.LENGTH_SHORT,
-            ).show()
-            val homeIntent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-            }
-            startActivity(homeIntent)
-        }
+        CaptureSessionBridge.resumeCaptureAfterTrampoline(TILE_CAPTURE_DELAY_MS)
     }
 
     private fun disableTransition() {

@@ -1,5 +1,6 @@
 package com.example.tile
 
+import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -11,18 +12,29 @@ import com.example.record.RecordSessionState
 import com.example.service.CaptureSessionBridge
 
 /**
- * Quick Settings Tile untuk memicu tangkapan area layar.
- * Jika AccessibilityService belum aktif, tile otomatis membuka halaman utama aplikasi.
+ * Quick Settings Tile untuk memicu alur seleksi area layar.
+ * Saat ditekan, layanan aksesibilitas menutup panel dulu dengan
+ * GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE tanpa membuka Activity apa pun
+ * (agar YouTube tidak masuk Picture-in-Picture).
+ * Hanya jika panel masih terbuka ~500 ms kemudian (kasus Infinix),
+ * startActivityAndCollapse dipanggil lewat Activity transparan.
  */
 class CaptureTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
+        CaptureSessionBridge.attachTileService(this)
         refreshTileState()
+    }
+
+    override fun onDestroy() {
+        CaptureSessionBridge.detachTileService(this)
+        super.onDestroy()
     }
 
     override fun onClick() {
         super.onClick()
+        CaptureSessionBridge.attachTileService(this)
 
         val serviceReady = CaptureSessionBridge.isServiceEnabled(this)
         if (!serviceReady) {
@@ -44,9 +56,34 @@ class CaptureTileService : TileService() {
             return
         }
 
-        // Tutup panel notifikasi lewat Activity transparan tanpa animasi agar bekerja
-        // andal termasuk di Infinix Hot 60i (XOS).
-        openCaptureTrampoline()
+        // Tutup panel lewat GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE tanpa membuka Activity apa pun
+        val triggered = CaptureSessionBridge.requestCapture(
+            dismissShadeFirst = true,
+            captureDelayMs = SHADE_CHECK_DELAY_MS,
+        )
+        if (!triggered) {
+            android.widget.Toast.makeText(
+                applicationContext,
+                getString(R.string.toast_service_inactive),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    /**
+     * Dipanggil HANYA sebagai fallback bila panel notifikasi masih terbuka
+     * ~500 ms setelah GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE (mis. Infinix XOS).
+     */
+    fun collapseShadeWithTrampoline(): Boolean {
+        return runCatching {
+            val intent = Intent(this, TileCaptureTrampolineActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            }
+            launchActivityAndCollapse(intent, REQUEST_CODE_START_CAPTURE, noAnimation = true)
+            true
+        }.getOrDefault(false)
     }
 
     private fun refreshTileState() {
@@ -67,29 +104,32 @@ class CaptureTileService : TileService() {
         tile.updateTile()
     }
 
-    private fun openCaptureTrampoline() {
-        val intent = Intent(this, TileCaptureTrampolineActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
-        }
-        launchActivityAndCollapse(intent, REQUEST_CODE_START_CAPTURE)
-    }
-
     private fun openHomeScreen() {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
-        launchActivityAndCollapse(intent, REQUEST_CODE_OPEN_HOME)
+        launchActivityAndCollapse(intent, REQUEST_CODE_OPEN_HOME, noAnimation = false)
     }
 
-    private fun launchActivityAndCollapse(intent: Intent, requestCode: Int) {
+    private fun launchActivityAndCollapse(
+        intent: Intent,
+        requestCode: Int,
+        noAnimation: Boolean,
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val options = if (noAnimation) {
+                ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()
+            } else {
+                null
+            }
             val pendingIntent = PendingIntent.getActivity(
                 this,
                 requestCode,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                options,
             )
             startActivityAndCollapse(pendingIntent)
         } else {
@@ -101,5 +141,6 @@ class CaptureTileService : TileService() {
     companion object {
         private const val REQUEST_CODE_OPEN_HOME = 1001
         private const val REQUEST_CODE_START_CAPTURE = 1002
+        private const val SHADE_CHECK_DELAY_MS = 500L
     }
 }

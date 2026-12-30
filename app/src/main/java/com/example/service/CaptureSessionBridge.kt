@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.RectF
 import android.provider.Settings
 import android.text.TextUtils
+import com.example.tile.CaptureTileService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,7 @@ import java.lang.ref.WeakReference
 object CaptureSessionBridge {
 
     private var serviceRef: WeakReference<ScreenCaptureAccessibilityService>? = null
+    private var tileServiceRef: WeakReference<CaptureTileService>? = null
 
     private val _isServiceConnected = MutableStateFlow(false)
     val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()
@@ -38,6 +40,16 @@ object CaptureSessionBridge {
             _isServiceConnected.value = false
             _isCaptureActive.value = false
             _isLiveActive.value = false
+        }
+    }
+
+    fun attachTileService(tileService: CaptureTileService) {
+        tileServiceRef = WeakReference(tileService)
+    }
+
+    fun detachTileService(tileService: CaptureTileService) {
+        if (tileServiceRef?.get() === tileService) {
+            tileServiceRef = null
         }
     }
 
@@ -90,6 +102,17 @@ object CaptureSessionBridge {
             dismissShadeFirst = dismissShadeFirst,
             captureDelayMs = captureDelayMs,
         )
+        return true
+    }
+
+    fun requestCollapseShadeViaTile(): Boolean {
+        val tile = tileServiceRef?.get() ?: return false
+        return tile.collapseShadeWithTrampoline()
+    }
+
+    fun resumeCaptureAfterTrampoline(captureDelayMs: Long): Boolean {
+        val service = serviceRef?.get() ?: return false
+        service.resumeCaptureAfterTrampoline(captureDelayMs)
         return true
     }
 

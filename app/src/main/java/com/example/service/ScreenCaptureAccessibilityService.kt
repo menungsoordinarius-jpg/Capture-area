@@ -14,6 +14,7 @@ import android.os.Looper
 import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import com.example.overlay.CoordinateMapper
 import com.example.R
@@ -121,8 +122,10 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
 
     /**
      * Memulai alur seleksi tanpa membekukan layar:
-     * tunggu panel notifikasi tertutup -> tampilkan overlay seleksi transparan
-     * mengacu pada resolusi asli layar (tanpa memanggil takeScreenshot).
+     * 1. Jika dari tile: tutup panel via GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE tanpa membuka Activity.
+     * 2. Tunggu ~500 ms, lalu periksa apakah panel masih terbuka lewat AccessibilityWindowInfo.
+     * 3. Hanya jika panel masih terbuka (kasus Infinix), panggil fallback startActivityAndCollapse.
+     * 4. Tampilkan overlay seleksi transparan TYPE_ACCESSIBILITY_OVERLAY pada resolusi asli layar.
      */
     fun startCaptureFlow(
         dismissShadeFirst: Boolean = true,
@@ -139,23 +142,70 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
         pendingCaptureJob = serviceScope.launch {
             if (dismissShadeFirst) {
                 performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-                delay(SHADE_DISMISS_DELAY_MS)
+                delay(captureDelayMs ?: SHADE_DISMISS_DELAY_MS)
+
+                if (isNotificationShadeStillOpen()) {
+                    val collapsed = CaptureSessionBridge.requestCollapseShadeViaTile()
+                    if (collapsed) {
+                        // Lanjutan alur ditangani oleh resumeCaptureAfterTrampoline()
+                        return@launch
+                    }
+                }
             } else {
-                // Tunggu selesai menutup panel (600 ms dari Activity transparan tile) atau jeda singkat dari aplikasi
                 delay(captureDelayMs ?: IN_APP_CAPTURE_DELAY_MS)
             }
 
-            val controller = overlayController
-            if (controller == null) {
-                CaptureSessionBridge.setCaptureActive(false)
-                return@launch
-            }
-            val (screenW, screenH) = getRealDisplaySize()
-            controller.showTransparent(
-                referenceWidth = screenW,
-                referenceHeight = screenH,
-            )
+            showTransparentSelectionOverlay()
         }
+    }
+
+    /**
+     * Melanjutkan alur setelah fallback Activity transparan selesai menutup panel (Infinix XOS).
+     * Tidak memanggil GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE ataupun startActivityAndCollapse lagi.
+     */
+    fun resumeCaptureAfterTrampoline(captureDelayMs: Long) {
+        if (overlayController?.isShowing == true) return
+        pendingCaptureJob?.cancel()
+        CaptureSessionBridge.setCaptureActive(true)
+        pendingCaptureJob = serviceScope.launch {
+            delay(captureDelayMs)
+            showTransparentSelectionOverlay()
+        }
+    }
+
+    private fun showTransparentSelectionOverlay() {
+        val controller = overlayController
+        if (controller == null) {
+            CaptureSessionBridge.setCaptureActive(false)
+            return
+        }
+        val (screenW, screenH) = getRealDisplaySize()
+        controller.showTransparent(
+            referenceWidth = screenW,
+            referenceHeight = screenH,
+        )
+    }
+
+    private fun isNotificationShadeStillOpen(): Boolean {
+        val (screenW, screenH) = getRealDisplaySize()
+        val rect = Rect()
+        val snapshots = runCatching {
+            windows.orEmpty().map { window ->
+                window.getBoundsInScreen(rect)
+                WindowSnapshot(
+                    isSystemType = window.type == AccessibilityWindowInfo.TYPE_SYSTEM,
+                    widthPx = rect.width(),
+                    heightPx = rect.height(),
+                    isActive = window.isActive,
+                    isFocused = window.isFocused,
+                )
+            }
+        }.getOrDefault(emptyList())
+        return ShadeStateDetector.isShadeLikelyOpen(
+            windows = snapshots,
+            screenWidthPx = screenW,
+            screenHeightPx = screenH,
+        )
     }
 
     private fun getRealDisplaySize(): Pair<Int, Int> {
@@ -432,7 +482,7 @@ class ScreenCaptureAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val SHADE_DISMISS_DELAY_MS = 520L
+        private const val SHADE_DISMISS_DELAY_MS = 500L
         private const val IN_APP_CAPTURE_DELAY_MS = 220L
         private const val OVERLAY_HIDE_BEFORE_CAPTURE_DELAY_MS = 160L
     }

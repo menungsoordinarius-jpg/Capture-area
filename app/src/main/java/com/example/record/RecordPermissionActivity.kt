@@ -204,7 +204,9 @@ class RecordPermissionActivity : ComponentActivity() {
 
         fun createIntent(context: Context, request: RecordRequest): Intent {
             return Intent(context, RecordPermissionActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
                 putExtra(EXTRA_CROP_LEFT, request.cropRect.left)
                 putExtra(EXTRA_CROP_TOP, request.cropRect.top)
                 putExtra(EXTRA_CROP_RIGHT, request.cropRect.right)
